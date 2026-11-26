@@ -1,5 +1,34 @@
 # Operating Modes
 
+## Ad Hoc Run
+
+A useful and simple way to run the pipeline and flag, calibrate, image and make snapshots of an observation. Requires
+the following:
+
+- Needle installation
+- `.yaml` configuration files
+- `.env` file
+- `.sif` image file
+- Target and Calibrator observation roughly in the format:
+  **Target:** `SBXXXXX*beamXX*.(uvfits/ms/mir)`
+  **Calibrator:** `cal*SBXXXXX*beamXX*.(uvfits/ms/mir)`
+  Where X indicates a digit.
+
+Then run
+
+```bash
+needle run /path/to/work/dir
+```
+
+The directory should contain all of the target and calibrator beam files.
+
+### Rerun
+
+For all of its tasks, the pipeline will check to see if the output already exists. If it does, the pipeline will either
+skip the task or run it again, overwriting the output (depending on whether the config's _flow.overwrite_ is true or
+false). Regardless, the Needle pipeline is designed to be idempotent, so subsequent runs will not ruin your existing
+results.
+
 ## Production
 
 The production setup is fundamentally different to the [development setup](/docs/index.md#quickstart-ozstar-dev). The
@@ -15,7 +44,7 @@ A typical setup might look like this:
 
 So our deployment and work pool information lives on the [Prefect Server](https://github.com/ADACS-Australia/RChhetri-2026B)
 and our workers, when they are active, poll the work pool for new runs to execute. When they find something, they
-execute the flow code that they find on Github (this repository - which the deployment points to).
+execute the flow code that they retrieve from Github (this repository - which the deployment points to).
 
 ### CASDA Automated Retrieval Pipeline
 
@@ -55,3 +84,24 @@ SBXXXXX*beamXX*_calibrated.(uvfits/ms/mir)
 ```
 
 If it finds calibrated visibilities, it will ignore other inputs, such as the target and calibrator files.
+
+## Module Execution
+
+An individual module can be run in isolation. Each module has different input requirements. See what's available with
+
+```bash
+needle module
+```
+
+For example, you can run a calibration (solve) task with
+
+```bash
+needle module calibrate solve -c /path/to/measurement/set.ms
+```
+
+Note that many modules will require either WSClean or CASA installed. If you do not have these installed, you can run
+the module from within the apptainer image:
+
+```bash
+apptainer exec /path/to/needle.sif "needle module calibrate solve -c /path/to/measurement/set.ms"
+```
