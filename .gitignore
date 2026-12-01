@@ -16,3 +16,4 @@
 prefect.toml
 .needle*.yaml
 .needle*.env
+site/

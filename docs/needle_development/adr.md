@@ -24,41 +24,6 @@ Requires managing the cluster ourselves.
 Requires two _submissions_ in the code - one where the task is submitted from the flow and one to submit the function call to the Dask cluster.
 If a job fails on setup (ie. from an incorrect configuration) Dask won't know that it died. This causes the job to hang indefinitely.
 
-## Event Driven Triggering System (defunct)
-
-**Context**
-We want to set up a triggering system that looks at a data source for new observations, moves it to the appropriate local directory, then processes it.
-First, I attempted to make a separate flow that scans the source and moves the data before directly triggering the pipeline flow. This worked but wasn't ideal because it runs very frequently, clogs the flow feed and is tightly coupled to the pipeline itself.
-
-**Decision**
-Run a script (watcher) that polls the data source independently of the pipeline that emits an event when it finds an observation.
-Deploy a flow that listens to this event and moves the data when it is published/consumed.
-
-**Pros**
-The event driven architecture makes this highly scalable and loosely coupled.
-
-**Cons**
-Requires a separate running python process - which in turn requires a separate logging system.
-The event driven nature is harder to trace.
-
-## Needle Config Path is a predetermined location (defunct)
-
-**Context**
-Upon importing CASA modules, CASA reads its own config at `"$HOME/.casa/config.py"`.
-Upon loading, the CASA variables are instantiated. Among these are the `logfile`, `rundata` and `measurespath` variables.
-We can script the creation of these in the casa config, but we would like access to the needle config to determine them.
-Since casa imports are done before any runtime logic, the needle config should be in a predetermined location so that the casa config can load it.
-
-**Decision**
-The needle config should always be available at `"$HOME/.needle.yaml"`
-
-**Pros**
-The needle config encompasses any important CASA runtime configuration.
-CASA config.py can use any variable set in the needle config.
-
-**Cons**
-The user must know to put .needle in the appropriate location (or symlink it). `setup_env.sh` helps with this.
-
 ## Use Modular CASA
 
 **Context**
