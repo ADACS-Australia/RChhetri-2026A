@@ -16,7 +16,7 @@ Host ozstar
     IdentityFile ~/.ssh/ozstar
 ```
 
-The host name is important as Needle will default to using _osztar_ for its deployment functionality.
+The host name is important as Needle will default to using _OzStar_ for its deployment functionality.
 
 If you're unfamiliar with setting up host aliases, Swinburne has a helpful [tip](https://supercomputing.swin.edu.au/docs/1-getting_started/Access.html#access-data-mover-nodes) that explains the method.
 
@@ -35,7 +35,7 @@ git clone git@github.com:ADACS-Australia/RChhetri-2026A.git needle
 If you only require read permissions for deployment purposes, you can clone with HTTPS
 
 ```bash
-https://github.com/ADACS-Australia/RChhetri-2026A.git needle
+git clone https://github.com/ADACS-Australia/RChhetri-2026A.git needle
 ```
 
 To check that this worked:
@@ -69,11 +69,11 @@ Which should display a CLI help menu. From here we're mostly interested in the `
 
 ### Config and Env File Setup
 
-Before deploying the code, we need to create three files that drive how Needle will install and run.
+Before deploying the code, we need to create three deployment files that drive how Needle will install and run.
 
 #### Environment File
 
-Create a new file called .needle.dev.env. This contains environment variables that are essential for basic functionality. Here is a guide for what the file should look like:
+Create a new file called `.needle.dev.env`. This contains environment variables that are essential for basic functionality. Here is a guide for what the file should look like:
 
 ```bash
 export PREFECT_LOGGING_EXTRA_LOGGERS=needle
@@ -81,8 +81,8 @@ export PREFECT_API_AUTH_STRING="admin:{PASSWORD}"
 export PREFECT_LOGGING_LOGGERS_NEEDLE_LEVEL=DEBUG
 export PREFECT_RESULTS_PERSIST_BY_DEFAULT=true
 export PREFECT_API_URL=https://prefect.ips-askap.cloud.edu.au/api
-export NEEDLE_CONFIG=/home/{USERNAME}/software/configs/needle.dev.yaml # pipeline config
-export NEEDLE_CLUSTER_CONFIG=/home/{USERNAME}/software/configs/needle_cluster.dev.yaml # compute cluster
+export NEEDLE_CONFIG=/home/{USERNAME}/software/configs/needle.yaml # pipeline config
+export NEEDLE_CLUSTER_CONFIG=/home/{USERNAME}/software/configs/needle_cluster.yaml # compute cluster
 ```
 
 Be sure to replace the `{}` braced names with their appropriate values:
@@ -101,7 +101,7 @@ Below is an example config file, feel free to customise it however you want. Whe
 ```yaml
 flow:
   overwrite: False
-  max_workers: 120
+  max_threads: 120
   log_level: INFO
   interval_tasks: 10
   skip_to_deep_clean: True
@@ -221,7 +221,7 @@ You should now have the following:
 Now we can deploy the installation to OzStar:
 
 ```bash
-uv run needle deploy dev --upload-image
+uv run needle deploy dev --upload-image needle.sif
 ```
 
 You should be prompted for your 2FA passcode. Then the installation will proceed. This can take a few minutes.
@@ -241,14 +241,12 @@ software/needle:
 total 435K
 -rw-rw-r-- 1 ksmith curtin 249K Nov 25 12:45 uv.lock
 drwxrwxr-x 5 ksmith curtin  12K Nov 25 12:45 tests
-drwxrwxr-x 2 ksmith curtin  12K Nov 25 12:45 scripts
 -rw-rw-r-- 1 ksmith curtin 1.4K Nov 25 12:45 pyproject.toml
 -rw-rw-r-- 1 ksmith curtin 1.1K Nov 25 12:45 prefect.yaml
 -rw-rw-r-- 1 ksmith curtin 1.6K Nov 25 12:45 mkdocs.yaml
 -rw-rw-r-- 1 ksmith curtin  194 Nov 25 12:45 example.prefect.toml
 drwxrwxr-x 5 ksmith curtin  13K Nov 25 12:45 docs
 drwxrwxr-x 2 ksmith curtin  12K Nov 25 12:45 container
-drwxrwxr-x 2 ksmith curtin  12K Nov 25 12:45 bin
 -rw-rw-r-- 1 ksmith curtin  842 Nov 25 12:45 README.md
 -rw-rw-r-- 1 ksmith curtin  970 Nov 25 12:45 Makefile
 drwxrwxr-x 8 ksmith curtin  12K Nov 25 14:54 needle
@@ -304,7 +302,8 @@ You can also check that the cluster configuration is functional and ready to sub
 needle check-cluster
 ```
 
-This will run a simple test job on the cluster and log the results to needle.log in the working directory.
+This will run a simple test job on the cluster and log the results to `needle.log` in the working directory. You can
+adjust the test worker's resources with `--mem`, `--cores`, `--procs`, and `--time`.
 
 ### Running the Pipeline
 

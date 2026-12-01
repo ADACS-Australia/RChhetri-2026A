@@ -6,9 +6,9 @@ A useful and simple way to run the pipeline and flag, calibrate, image and make 
 the following:
 
 - Needle installation
-- `.yaml` configuration files
-- `.env` file
-- `.sif` image file
+- Needle and cluster `.yaml` config files
+- An environment file (`.env` locally, or `.needle.<env>.env` for a deployment)
+- A `.sif` image, if your cluster config uses a container
 - Target and Calibrator observation roughly in the format:
   **Target:** `SBXXXXX*beamXX*.(uvfits/ms/mir)`
   **Calibrator:** `cal*SBXXXXX*beamXX*.(uvfits/ms/mir)`
@@ -31,7 +31,7 @@ results.
 
 ## Production
 
-The production setup is fundamentally different to the [development setup](/docs/index.md#quickstart-ozstar-dev). The
+The production setup is fundamentally different to the [development setup](index.md#quickstart-ozstar-dev). The
 production mode relies on a few prefect-native concepts:
 
 - **[Deployment](https://prefect-docs-preview.netlify.app/concepts/deployments)** - A set of instructions/configuration for when, where and how to run a flow
@@ -85,6 +85,10 @@ SBXXXXX*beamXX*_calibrated.(uvfits/ms/mir)
 
 If it finds calibrated visibilities, it will ignore other inputs, such as the target and calibrator files.
 
+A beam can also be supplied with pre-solved calibration solutions: a matching `*.bpcal` and `*.gcal` pair. If both
+exist, they take priority over a calibrator observation for that beam. Existing `beamXX/` directories are searched as
+well as the top-level work directory, and a calibrated measurement set supersedes any raw inputs for the same beam.
+
 ## Module Execution
 
 An individual module can be run in isolation. Each module has different input requirements. See what's available with
@@ -96,12 +100,12 @@ needle module
 For example, you can run a calibration (solve) task with
 
 ```bash
-needle module calibrate solve -c /path/to/measurement/set.ms
+needle module calibrate solve -c /path/to/calibrator.ms
 ```
 
 Note that many modules will require either WSClean or CASA installed. If you do not have these installed, you can run
 the module from within the apptainer image:
 
 ```bash
-apptainer exec /path/to/needle.sif "needle module calibrate solve -c /path/to/measurement/set.ms"
+apptainer exec /path/to/needle.sif needle module calibrate solve -c /path/to/calibrator.ms
 ```

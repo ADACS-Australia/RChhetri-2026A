@@ -1,8 +1,15 @@
 # Configuration
 
-## Environment Variables (.env) and Setup
+## Environment Variables (.env and .needle.<env>.env)
 
-Prefect requires a few things set in .env to work properly:
+Needle uses two related kinds of environment file:
+
+- `.env` at the repository root is the local shell environment used when running the `needle` CLI or Prefect locally.
+  It is not read by the `Makefile`.
+- `.needle.dev.env` and `.needle.prod.env` are the deployment environment files uploaded to OzStar by `needle deploy`.
+  They export the Prefect credentials and point at the remote config paths.
+
+Prefect requires a few things to be set in whichever environment file you use:
 
 ```bash
 # Set needle as an extra logger so that needle logs appear in the prefect logger UI
@@ -15,13 +22,20 @@ export PREFECT_RESULTS_PERSIST_BY_DEFAULT="true"
 export PREFECT_API_URL=https://prefect.ips-askap.cloud.edu.au/api
 # If the Prefect server has auth enabled, set the string
 export PREFECT_API_AUTH_STRING="admin:password"
-# Path to the needle config file
-export NEEDLE_CONFIG=/home/ksmith/software/configs/needle.yaml
-# Path to the needle cluster config file
-export NEEDLE_CLUSTER_CONFIG=/home/ksmith/software/configs/needle_cluster.yaml
+# Path to the needle config file (development example)
+export NEEDLE_CONFIG="$HOME/software/configs/needle.dev.yaml"
+# Path to the needle cluster config file (development example)
+export NEEDLE_CLUSTER_CONFIG="$HOME/software/configs/needle_cluster.dev.yaml"
 ```
 
-It is good practice to `chmod 600` the .env file to prevent prying eyes.
+Production uses the same variables with the production config paths:
+
+```bash
+export NEEDLE_CONFIG="/fred/oz513/software/configs/needle.prod.yaml"
+export NEEDLE_CLUSTER_CONFIG="/fred/oz513/software/configs/needle_cluster.prod.yaml"
+```
+
+It is good practice to `chmod 600` these files to prevent prying eyes.
 You could also source the `.env` in your `~/.bashrc`, which would enable you to seamlessly run various needle functions
 from anywhere.
 
@@ -39,19 +53,25 @@ To see which parameters are available for each module, see the module's appropri
 
 ### Config Validation
 
-Configuration validation can be done before attempting to run via the CLI entrypoint
+Configuration validation can be done before attempting to run via the CLI entrypoint:
 
 ```bash
-needle validate -c /path/to/config.yaml
+needle validate /path/to/config.yaml
 ```
 
-Which will validate each subsection of the config.
+This validates each section of the config.
 
-The config as seen by Needle can also be dumped. This can be useful as a quick and easy way to check what fields are
+The config as seen by Needle can also be displayed. This is useful as a quick and easy way to check what fields are
 defaulted to when not assigned:
 
 ```bash
-needle validate -c /path/to/conifg.yaml -p
+needle display -c /path/to/config.yaml
+```
+
+You can display a single section by passing its name after the config path:
+
+```bash
+needle display -c /path/to/config.yaml flag
 ```
 
 ### Minimal Configuration
@@ -97,7 +117,7 @@ flow:
   overwrite: true
   shm_size: "4gb"
   log_level: DEBUG
-  max_workers: 4
+  max_threads: 4
   interval_tasks: 2
   skip_to_deep_clean: false
 
@@ -208,7 +228,7 @@ container:
   image: /path/to/image/needle.sif
   type: apptainer # either 'singularity' or 'apptainer'
   binds:
-    # Make sure you bind mound all of the directories the compute nodes need to work in
+    # Make sure you bind mount all of the directories the compute nodes need to work in
     - /usr/share/zoneinfo/UTC:/etc/localtime # optional extra bind mounts - this one is highly recommended
     - /fred/oz513:/fred/oz513
     - /home/ksmith/software:/home/ksmith/software
@@ -234,3 +254,18 @@ slurm:
 
   job_extra_directives: []
 ```
+
+#### Additional cluster options
+
+The example above shows the common fields. The cluster config also supports:
+
+- `scaling.interval` - how often the Dask cluster checks for scaling changes (default `"5s"`).
+- `scaling.wait_count` - number of scaling intervals to wait for a worker before cancelling (default `120`).
+- `scaling.interface` - network interface for the scheduler (default `"ib0"`; set to `null` to auto-detect).
+- `container.env` - environment variables to set inside the container.
+- `container.writable` - mount the container as writable (default `false`).
+- `slurm.queue` - SLURM queue/partition to submit to.
+- `type: local` with `local.cores` and `local.memory` - run container workers locally instead of submitting to SLURM.
+
+`type` must be either `slurm` or `local`. A `slurm` section is required when `type` is `slurm`; the `local` section is
+optional when `type` is `local`.

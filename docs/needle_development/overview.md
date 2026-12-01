@@ -8,4 +8,4 @@ This section serves to ease that process by walking through the ideas behind the
 
 If you need to work on the project or are just interested in how it works, this is the place to start.
 
-If you are developing this project and make an architecture change, a substantial decision or a structural chbigange, please update this section.
+If you are developing this project and make an architecture change, a substantial decision or a structural change, please update this section.

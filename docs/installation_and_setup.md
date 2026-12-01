@@ -23,7 +23,7 @@ needle
 Or, if you prefer to use [UV](https://docs.astral.sh/uv/getting-started/installation/)
 
 ```bash
-uv sync .
+uv sync
 
 # Include CASA libraries for local environment execution
 uv sync --extra casa
@@ -51,7 +51,7 @@ There are two custom containers:
 - needle-base: Mainly contains [CASA](https://casadocs.readthedocs.io/en/stable/index.html) (modular) and [WSClean](https://wsclean.readthedocs.io/en/latest/)
 - needle: Builds from needle-base. Installs the needle python package and sets up the CASA and data directories
 
-There is a makefile to build all of the containers
+There is a makefile to build all of the containers.
 
 ```bash
 # Build everything
@@ -105,12 +105,12 @@ export PREFECT_API_URL="https://prefect.ips-askap.cloud.edu.au/api"
 export PREFECT_API_AUTH_STRING="admin:password"
 
 # Production env file
-export NEEDLE_CONFIG="/fred/oz513/software/config/needle.prod.yaml"
-export NEEDLE_CLUSTER_CONFIG="/fred/oz513/software/config/needle_cluster.prod.yaml"
+export NEEDLE_CONFIG="/fred/oz513/software/configs/needle.prod.yaml"
+export NEEDLE_CLUSTER_CONFIG="/fred/oz513/software/configs/needle_cluster.prod.yaml"
 
 # Development env file
-export NEEDLE_CONFIG="$HOME/software/config/needle.dev.yaml"
-export NEEDLE_CLUSTER_CONFIG="$HOME/software/config/needle_cluster.dev.yaml"
+export NEEDLE_CONFIG="$HOME/software/configs/needle.dev.yaml"
+export NEEDLE_CLUSTER_CONFIG="$HOME/software/configs/needle_cluster.dev.yaml"
 ```
 
 The local source files remain `.needle.prod.yaml`, `.needle_cluster.prod.yaml`, `.needle.dev.yaml`, and
@@ -146,15 +146,34 @@ needle deploy prod --restart-workers
 needle deploy dev
 ```
 
-Image building is not part of the deploy command. Build the SIF externally with `make needle` and `apptainer build`,
-then pass it with `--upload-image PATH`. Deployment uploads that SIF to the `container.image` path from the
-environment's cluster config. For development, if the config has no `container.image`, it falls back to
+Image building is not part of the deploy command. Build the SIF with `make apptainer` (or `make all`), then pass it
+with `--upload-image PATH`. Deployment uploads that SIF to the `container.image` path from the environment's cluster
+config. For development, if the config has no `container.image`, it falls back to
 `$HOME/software/images/needle.sif`. Directories for the checkout, configs, image, and local paths found in the two
 YAML configs are created if missing.
 
 A development deployment runs `uv sync` and then `uv tool install --editable "$HOME/software/needle" --force`, so the
 `needle` command uses the development checkout from any directory. Production deployments do not install a global
 tool; the workers keep using `uv run needle` from the production checkout. This is intentional.
+
+### Workers
+
+Production workers are normally started by `needle deploy prod` (and restarted with `--restart-workers`). To run them
+manually, use `needle start-workers` with one or more roles:
+
+```bash
+# Pipeline worker: polls process-observation-ozstar
+needle start-workers pipeline
+
+# Download worker: polls download-observation-ozstar; run this on a data-mover node
+needle start-workers download
+
+# Run both roles in one process (mainly useful for debugging)
+needle start-workers pipeline download
+```
+
+Deployment runs each role in a named screen session. The role-to-work-pool and role-to-screen mappings are defined in
+`needle.lib.workers`.
 
 Status, teardown, and deployment use the same environment names:
 

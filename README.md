@@ -6,7 +6,7 @@ This project originated as part of the [ADACS Merit Allocation Program](https://
 
 Needle is an ETL pipeline for finding compact sources in a radio observation. It uses [Prefect](https://www.prefect.io/) for workflow orchestration, logging and event triggering.
 
-Needle containerises its heavy requirements - CASA and WSClean - so that the user doesn't need to install them to the working system. **Public images to be provided**.
+Needle containerises its heavy requirements - CASA and WSClean - so that the user doesn't need to install them to the working system. Container images are built and published by the release workflow.
 
 Needle also exposes its Python modules via CLI entrypoints to allow to user to explore their function independently of the main workflow.
 
