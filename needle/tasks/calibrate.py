@@ -39,7 +39,7 @@ def solve_calibration_task(
             if ctx.output.exists() and overwrite is False:
                 logger.info(f"Found existing solution: {ctx.output}\nWill not reprocess.")
                 return ctx.output
-            elif NeedleNames(path=cal).calibrated_image_path.exists and overwrite is False:
+            elif NeedleNames(path=cal).calibrated_image_path.exists() and overwrite is False:
                 logger.info(
                     f"Found existing calibrated image: {NeedleNames(path=cal).calibrated_image_path}\nWill not reprocess."
                 )
