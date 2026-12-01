@@ -7,20 +7,27 @@ import logging
 import importlib
 import os
 import sys
-import threading
-import time
 from pathlib import Path
 
 import click
+from dotenv import load_dotenv
 
 from needle.config.cluster import ClusterConfig
 from needle.config.pipeline import NeedleConfig
+from needle.deployment import deploy
 from needle.lib.constants import WORKFLOW_UMASK
 from needle.lib.dask import build_dask_client
 from needle.lib.logging import setup_logging
-from needle.lib.slurm import memory_string_to_int
+from needle.lib.workers import WORKER_POOLS
 
 logger = logging.getLogger("needle-cli")
+
+REQUIRED_ENV_VARS = (
+    "NEEDLE_CONFIG",
+    "NEEDLE_CLUSTER_CONFIG",
+    "PREFECT_API_URL",
+    "PREFECT_API_AUTH_STRING",
+)
 
 
 class LazyGroup(click.Group):
@@ -29,14 +36,16 @@ class LazyGroup(click.Group):
     """
 
     def __init__(self, *args, lazy_subcommands: dict[str, tuple[str, str]] | None = None, **kwargs):
-        # lazy_subcommands: {name: (import_target "module.path:attr", short_help)}
+        """Configure lazy subcommands as ``{name: (import_target, short_help)}``."""
         super().__init__(*args, **kwargs)
         self.lazy_subcommands = lazy_subcommands or {}
 
     def list_commands(self, _):
+        """List eager and lazy command names without importing lazy modules."""
         return sorted(set(self.lazy_subcommands) | set(self.commands))
 
     def get_command(self, ctx, name):
+        """Resolve a command, importing its module only when requested."""
         if name in self.lazy_subcommands:
             target, _ = self.lazy_subcommands[name]
             module_path, attr = target.split(":")
@@ -48,8 +57,8 @@ class LazyGroup(click.Group):
         return super().get_command(ctx, name)
 
     def format_commands(self, ctx, formatter):
-        # Overridden because Click's default implementation calls get_command() on every listed name to read its help
-        # text — which would import every module
+        """Render ``--help`` without importing every lazy subcommand."""
+        # Click's default implementation calls get_command() for every name to read help text.
         rows = []
         for name in self.list_commands(ctx):
             if name in self.lazy_subcommands:
@@ -64,6 +73,7 @@ class LazyGroup(click.Group):
 
 
 def _setup_cli_logging(level: str = "INFO"):
+    """Configure the CLI logger once at the requested level."""
     logger.setLevel(level)
     logger.propagate = False
     if not logger.handlers:
@@ -75,6 +85,7 @@ def _setup_cli_logging(level: str = "INFO"):
 
 
 def _log_level_options(f):
+    """Attach the shared ``--log-level`` option to a command."""
     f = click.option(
         "--log-level",
         "--log_level",
@@ -86,10 +97,32 @@ def _log_level_options(f):
     return f
 
 
+def _assert_required_env():
+    """Log any missing required environment variables and return overall validity."""
+    all_available = True
+    for v in REQUIRED_ENV_VARS:
+        if not os.environ.get(v):
+            all_available = False
+            logger.error(f"Missing environment variable: '{v}'")
+    return all_available
+
+
 @click.group(help="Needle pipeline CLI.", context_settings={"max_content_width": 120})
-def cli():
+@click.option(
+    "-e",
+    "--env-file",
+    default=None,
+    envvar="NEEDLE_ENV_FILE",
+    type=click.Path(dir_okay=False, path_type=Path),
+    help="Optional local .env file to load before running a command.",
+)
+def cli(env_file: Path | None):
+    """Top-level click group for the Needle pipeline and deployment commands."""
     # Set the umask here to allow group access to all files and folders written by the pipeline
     os.umask(WORKFLOW_UMASK)
+    if env_file is not None:
+        os.environ["NEEDLE_ENV_FILE"] = str(env_file)
+        load_dotenv(env_file)
 
 
 @cli.command()
@@ -99,103 +132,51 @@ def run(work_dir):
     from needle.flows.pipeline import needle_pipeline
     from prefect.task_runners import ThreadPoolTaskRunner
 
-    cluster_cfg_hm = ClusterConfig.get_config()
-    cluster_cfg_hm.to_cluster()
-    if cluster_cfg_hm.type == "slurm" and cluster_cfg_hm.slurm.memory is not None:
-        cluster_cfg_hm.slurm.memory = 4 * memory_string_to_int(cluster_cfg_hm.slurm.memory)
+    _assert_required_env()
     cfg = NeedleConfig.get_config()
-    with build_dask_client() as (client, _), build_dask_client(cluster_cfg_hm) as (client_hm, _):
-        needle_pipeline.with_options(task_runner=ThreadPoolTaskRunner(max_workers=cfg.flow.max_threads))(
-            cfg=cfg,
-            work_dir=str(work_dir),
-            client_address=client.scheduler.address,
-            client_address_hm=client_hm.scheduler.address,
-        )
-
-
-def _watch_and_restart(watcher_cfg, data_cfg):
-    """Run watch(), restarting on failure after restart_delay seconds."""
-    from needle.modules.watcher import watch
-
-    while True:
-        try:
-            watch(watcher_cfg, data_cfg)
-        except Exception as e:
-            logger.error(f"Watcher crashed: {e} — restarting in 30s", exc_info=True)
-            time.sleep(30)
+    cluster_cfg = ClusterConfig.get_cluster_config()
+    needle_pipeline.with_options(task_runner=ThreadPoolTaskRunner(max_workers=cfg.flow.max_threads))(
+        cfg=cfg, cluster_cfg=cluster_cfg, work_dir=str(work_dir)
+    )
 
 
 @cli.command()
 @_log_level_options
-def serve(log_level):
-    """Starts the Watcher, Courier, and Needle Pipeline, served to the Prefect Server.
+@click.argument("roles", nargs=-1, required=True, type=click.Choice(sorted(WORKER_POOLS)))
+def start_workers(log_level, roles):
+    """Start workers for the given roles.
 
-    Expects a .needle.yaml to be in the user home. See setup_env.sh for setup help.
+    Roles map to work pools, so each can be run on a separate node:
+    `needle start-workers download` for download-observation-ozstar, and
+    `needle start-workers pipeline` for process-observation-ozstar.
     """
-    from prefect.events.schemas.deployment_triggers import DeploymentEventTrigger
-    from needle.flows.pipeline import needle_pipeline
-    from needle.flows.courier import courier_flow, COURIER_RESOURCE_ID
-    from needle.lib.events import OBSERVATION_READY_EVENT, OBSERVATION_STAGED_EVENT
-    from needle.modules.watcher import WATCHER_RESOURCE_ID
-    from prefect.task_runners import ThreadPoolTaskRunner
+    import asyncio
 
+    from prefect.utilities.processutils import setup_signal_handlers_worker
+    from prefect.workers.process import ProcessWorker
+
+    _assert_required_env()
     _setup_cli_logging(log_level)
     setup_logging(log_level)
-    cfg = NeedleConfig.get_config()
 
-    watcher_thread = threading.Thread(target=_watch_and_restart, args=(cfg.watcher, cfg.data), daemon=True)
-    watcher_thread.start()
-    logger.info(f"Watcher started — source: {cfg.data.source}, polling every {cfg.watcher.poll_interval}s")
+    setup_signal_handlers_worker(os.getpid(), "the process workers", logger.info)
 
-    cluster_cfg_hm = ClusterConfig.get_config()
-    cluster_cfg_hm.to_cluster()
-    if cluster_cfg_hm.type == "slurm" and cluster_cfg_hm.slurm.memory is not None:
-        cluster_cfg_hm.slurm.memory = 4 * memory_string_to_int(cluster_cfg_hm.slurm.memory)
-    with build_dask_client() as (client, _), build_dask_client(cluster_cfg_hm) as (client_hm, _):
+    # Deduplicate while preserving the order given on the command line.
+    selected = list(dict.fromkeys(roles))
 
-        # We cannot use prefect's serve() function to serve multiple flows as it ignores the configured taskrunner
-        courier_thread = threading.Thread(
-            target=courier_flow.serve,
-            kwargs={
-                "name": "needle-courier",
-                "parameters": {"data_cfg": cfg.data.to_kwargs()},
-                "triggers": [
-                    DeploymentEventTrigger(
-                        name="observation-ready-trigger",
-                        enabled=True,
-                        expect={OBSERVATION_READY_EVENT},
-                        match={"prefect.resource.id": WATCHER_RESOURCE_ID},
-                        parameters={"entry_name": "{{ event.payload.entry_name }}"},
-                        flow_run_name="courier-{{ event.payload.entry_name }}",
-                    )
-                ],
-            },
-            daemon=True,
-        )
-        courier_thread.start()
-        logger.info("Courier deployment started")
+    async def _run_workers() -> None:
+        """Start and gather all selected Prefect process workers."""
+        workers = []
+        for name in selected:
+            pool = WORKER_POOLS[name]
+            logger.info(f"Starting {name} worker on work pool '{pool}'")
+            workers.append(ProcessWorker(name=f"needle-{name}", work_pool_name=pool, create_pool_if_not_found=True))
+        await asyncio.gather(*(worker.start(printer=logger.info) for worker in workers))
 
-        needle_pipeline.with_options(
-            task_runner=ThreadPoolTaskRunner(max_workers=cfg.flow.max_threads),
-            result_storage=cfg.data.staging_dir / Path("prefect_cache"),
-            persist_result=False,
-        ).serve(
-            name="needle-pipeline",
-            parameters={
-                "cfg": cfg.to_kwargs(),
-                "client_address": client.scheduler.address,
-                "client_address_hm": client_hm.scheduler.address,
-            },
-            triggers=[
-                DeploymentEventTrigger(
-                    name="observation-staged-trigger",
-                    enabled=True,
-                    expect={OBSERVATION_STAGED_EVENT},
-                    match={"prefect.resource.id": COURIER_RESOURCE_ID},
-                    parameters={"work_dir": "{{ event.payload.staged_dir }}"},
-                )
-            ],
-        )
+    try:
+        asyncio.run(_run_workers())
+    except (KeyboardInterrupt, asyncio.CancelledError):
+        logger.info("Shutting down workers")
 
 
 @cli.command(name="check-cluster")
@@ -241,7 +222,7 @@ def check_cluster(log_level, memory, cores, processes, walltime):
     _setup_cli_logging(log_level)
     setup_logging(log_level)
 
-    cluster_cfg = ClusterConfig.get_config()
+    cluster_cfg = ClusterConfig.get_cluster_config()
     if cluster_cfg.type != "slurm":
         logger.error(f"Cluster config must be of type 'slurm' to run test. Found type '{cluster_cfg.type}'")
         raise SystemExit(1)
@@ -259,18 +240,30 @@ def check_cluster(log_level, memory, cores, processes, walltime):
         raise SystemExit(0)
 
 
+def _resolve_needle_config(cfg_path: Path | None) -> Path:
+    """Resolve a needle config path from an argument, NEEDLE_CONFIG, or the legacy default."""
+    if cfg_path is not None:
+        path = cfg_path
+    elif os.environ.get("NEEDLE_CONFIG"):
+        path = Path(os.environ["NEEDLE_CONFIG"])
+    else:
+        path = Path.home() / ".needle.yaml"
+    if not path.is_file():
+        raise click.ClickException(
+            f"Needle config not found: {path}. Pass a path or set NEEDLE_CONFIG "
+            "(for example with `needle --env-file .needle.dev.env ...`)."
+        )
+    return path
+
+
 @cli.command()
-@click.argument(
-    "cfg_path", default=Path.home() / ".needle.yaml", required=False, type=click.Path(exists=True, path_type=Path)
-)
-@click.option("-p", "--pretty-print", "pretty_print", is_flag=True, help="Whether to pretty print the config")
-def validate(cfg_path, pretty_print):
+@click.argument("cfg_path", default=None, required=False, type=click.Path(path_type=Path))
+def validate(cfg_path):
     """Validates a needle pipeline YAML config file. Optionally pretty-prints to stdout."""
+    cfg_path = _resolve_needle_config(cfg_path)
     valid = NeedleConfig.validate(source=cfg_path)
     if not valid:
         return
-    if pretty_print:
-        NeedleConfig.load(path=cfg_path).pretty_print().show()
 
 
 @cli.command()
@@ -278,15 +271,15 @@ def validate(cfg_path, pretty_print):
     "-c",
     "--cfg",
     "cfg_path",
-    default=Path.home() / ".needle.yaml",
-    type=click.Path(exists=True, path_type=Path),
-    help="Path to the config YAML file.",
+    default=None,
+    type=click.Path(path_type=Path),
+    help="Path to the config YAML file (default: NEEDLE_CONFIG or ~/.needle.yaml).",
 )
 @click.argument("section", default=None, required=False)
 def display(section, cfg_path):
     """Loads and renders either the entire config state, or one section (e.g. clean, flag) of it.
     Use dot annotation for sub-sub sections (e.g. flag.quack)."""
-    cfg = NeedleConfig.load(cfg_path)
+    cfg = NeedleConfig.load(_resolve_needle_config(cfg_path))
     cfg.show(section)
 
 
@@ -307,6 +300,7 @@ module = LazyGroup(
     },
 )
 cli.add_command(module)
+cli.add_command(deploy)
 
 
 if __name__ == "__main__":

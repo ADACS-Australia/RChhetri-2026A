@@ -1,4 +1,4 @@
-# Design
+# Codebase & Design
 
 An overview of some of the design features of Needle.
 
@@ -46,7 +46,7 @@ We also want to give the user the option of doing any of the steps in isolation 
 
 Therefore, we should make an entrypoint to all of the Pythonic business logic wherever possible.
 
-For these reasons, all `modules` contain a CLI entrypoint.
+For these reasons, all user-facing `modules` contain a CLI entrypoint.
 
 Since the modules leverage the [NeedleModel][needle.config.base.NeedleModel] base class to construct their config, adding these options to the parser is simple.
 

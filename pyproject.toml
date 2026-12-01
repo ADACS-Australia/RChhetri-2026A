@@ -7,6 +7,7 @@ requires-python = "==3.12.*"
 dependencies = [
     "aegeantools>=2.3.5",
     "astropy>=7.2.0",
+    "astroquery>=0.4.11",
     "boto3>=1.43.5",
     "click>=8.3.1",
     "dask-jobqueue>=0.9.0",
@@ -16,6 +17,9 @@ dependencies = [
     "prefect>=3.0.0",
     "prefect-docker>=0.7.1",
     "pydantic>=2.12.5",
+    "pyvo>=1.10.0",
+    "python-dotenv>=1.0",
+    "requests>=2.19",
 ]
 
 [project.optional-dependencies]
@@ -41,6 +45,11 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["needle"]
+artifacts = ["needle/deploy_templates/*.sh"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
 
 [tool.pyright]
 typeCheckingMode = "off"
