@@ -1,5 +1,3 @@
-include .env
-
 BASE_IMAGE_BARE ?= needle-base
 BASE_IMAGE ?= $(BASE_IMAGE_BARE):latest
 NEEDLE_IMAGE ?= needle:latest
