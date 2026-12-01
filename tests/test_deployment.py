@@ -86,7 +86,8 @@ def test_build_remote_script_prod_workers():
     assert "NEEDLE_CLUSTER_CONFIG is not set in $ENV_FILE" in script
     assert "git clone --branch" in script
     assert 'remote set-url origin "$REPO"' in script
-    assert "pull --ff-only" in script
+    assert 'checkout --force "$BRANCH"' in script
+    assert 'reset --hard "origin/$BRANCH"' in script
     assert ".needle.prod.yaml" in script
     assert ".needle_cluster.prod.yaml" in script
     assert "uv sync" in script
@@ -106,6 +107,7 @@ def test_build_remote_script_prod_workers():
     data_mover_script = base64.b64decode(encoded.group(1)).decode()
     assert "start-workers download" in data_mover_script
     assert "git pull" not in data_mover_script
+    assert "reset --hard" not in data_mover_script
     assert "uv sync" not in data_mover_script
     assert "IMAGE_FILE" not in data_mover_script
 
@@ -364,7 +366,7 @@ def test_deploy_fails_on_remote_error(monkeypatch):
     stdout = "\n".join(
         [
             "@@NEEDLE@@NODE_BEGIN:login@@",
-            "@@NEEDLE@@ERROR:login:git pull failed@@",
+            "@@NEEDLE@@ERROR:login:git reset to origin/main failed@@",
             "@@NEEDLE@@NODE_END:login:1@@",
             "@@NEEDLE@@END@@",
         ]
@@ -378,7 +380,7 @@ def test_deploy_fails_on_remote_error(monkeypatch):
     result = CliRunner().invoke(deployment.deploy, ["prod", "--no-workers"])
 
     assert result.exit_code == 1
-    assert "git pull failed" in result.output
+    assert "git reset to origin/main failed" in result.output
 
 
 def _probe_output() -> str:
