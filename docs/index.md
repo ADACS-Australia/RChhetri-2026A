@@ -45,7 +45,7 @@ cd needle
 git status
 ```
 
-Now we can proceed to installation. The recommended installation tool for this is [UV](https://docs.astral.sh/uv/), which can be installed in a single line with
+Now we can proceed to installation. The recommended installation tool for this is [UV](https://docs.astral.sh/uv/), which can be installed on Linux and Mac in a single line with
 
 ```bash
 curl -LsSf https://astral.sh/uv/install.sh | sh
@@ -77,18 +77,18 @@ Create a new file called `.needle.dev.env`. This contains environment variables 
 
 ```bash
 export PREFECT_LOGGING_EXTRA_LOGGERS=needle
-export PREFECT_API_AUTH_STRING="admin:{PASSWORD}"
+export PREFECT_API_AUTH_STRING="admin:[PASSWORD]"
 export PREFECT_LOGGING_LOGGERS_NEEDLE_LEVEL=DEBUG
 export PREFECT_RESULTS_PERSIST_BY_DEFAULT=true
 export PREFECT_API_URL=https://prefect.ips-askap.cloud.edu.au/api
-export NEEDLE_CONFIG=/home/{USERNAME}/software/configs/needle.yaml # pipeline config
-export NEEDLE_CLUSTER_CONFIG=/home/{USERNAME}/software/configs/needle_cluster.yaml # compute cluster
+export NEEDLE_CONFIG=/home/[USER]/software/configs/needle.yaml # pipeline config
+export NEEDLE_CLUSTER_CONFIG=/home/[USER]/software/configs/needle_cluster.yaml # compute cluster config
 ```
 
-Be sure to replace the `{}` braced names with their appropriate values:
+Be sure to replace the `[]` braced names with their appropriate values:
 
 - PASSWORD: The password to communicate with the prefect server. Should be given by a system administrator. Do not share this!
-- USERNAME: Your OzStar username
+- USER: Your OzStar username
 
 Save this file as `.needle.dev.env`
 
@@ -96,7 +96,7 @@ Save this file as `.needle.dev.env`
 
 The config file contains all of the configuration options for a run. The pipeline will reference this for things such as the location of the CASA ephemeris files, the pipeline log level and module-specific configuration such as flagging and cleaning.
 
-Below is an example config file, feel free to customise it however you want. When you're done, save it as `.needle.dev.yaml` in the repo root.
+Below is an example config file. For now, copy this and save it as `.needle.dev.yaml` in the repo root. Once you're familiar with how Needle works, you can start to customise it.
 
 ```yaml
 flow:
@@ -145,7 +145,7 @@ This config file contains all of the required data for the Dask Cluster to run, 
 
 Take special note of the container.image field, bind mounts, slurm directories and job_script_prologues. These will all be important for understanding how Needle runs, where its functionality lies and where its outputs are.
 
-Below is an example config file, feel free to customise it however you want, but note that any of the working directories from Needle Config must be contained in a bind mount. When you're done, save it as `.needle_cluster.dev.yaml` in the repo root.
+Below is an example config file, note that any of the working directories from Needle Config (in the previous step) must be contained in a bind mount. Copy this and save it as `.needle_cluster.dev.yaml` in the repo root. **Make sure to update `[USER]` to your OzStar username!**
 
 ```yaml
 type: slurm
@@ -156,23 +156,23 @@ scaling:
   dashboard_port: 8787
 
 container:
-  image: /home/{USER}/software/images/needle.sif
+  image: /home/[USER]/software/images/needle.sif
   type: apptainer
   binds:
     - /usr/share/zoneinfo/UTC:/etc/localtime
     - /fred/oz513:/fred/oz513
-    - /home/{USER}/software:/home/{USER}/software
-    - /aphid/scratch-3month/{USER}:/aphid/scratch-3month/{USER}
+    - /home/[USER]/software:/home/[USER]/software
+    - /aphid/scratch-3month/[USER]:/aphid/scratch-3month/[USER]
 slurm:
   account: oz513
   cores: 2
   memory: 16GB
   processes: 1
   walltime: "02:00:00"
-  local_directory: /aphid/scratch-3month/{USER}/DaskScratch
-  log_directory: /aphid/scratch-3month/{USER}/NeedleLogs
+  local_directory: /aphid/scratch-3month/[USER]/DaskScratch
+  log_directory: /aphid/scratch-3month/[USER]/NeedleLogs
   job_script_prologue:
-    - "source /home/{USER}/.needle.dev.env"
+    - "source /home/[USER]/.needle.dev.env"
     - "module load apptainer"
   job_extra_directives: []
 ```
@@ -205,6 +205,8 @@ If you need to rebuild the Needle image, remove the build marker and rerun make:
 rm .needle_built
 make all
 ```
+
+When its done, you should have the file `needle.sif` in your working directory.
 
 ### Deploying
 
@@ -333,9 +335,9 @@ This will run the pipeline from end-to-end.
 
 Hopefully, the pipeline ran without too much issue. It will continue running as long as at least one beam has not failed.
 
-The following log files may be of use for diagnosing issues (`{RUNDIR}` represents `/path/to/datafiles/directory` in the previous step):
+The following log files may be of use for diagnosing issues (`[RUNDIR]` represents `/path/to/datafiles/directory` in the previous step):
 
-- `{RUNDIR}/needle.log` - The flow-level logs. The same as what was emitted by stdout during the run.
-- `{RUNDIR}/beamXX/beam.log` - The beam-level logs. Logs the output of each task operation for beamXX.
+- `[RUNDIR]/needle.log` - The flow-level logs. The same as what was emitted by stdout during the run.
+- `[RUNDIR]/beamXX/beam.log` - The beam-level logs. Logs the output of each task operation for beamXX.
 - `/aphid/scratch-3month/$USER/NeedleLogs` - Or whatever you set `.needle_cluster.dev.yaml`'s slurm.log_directory to. Holds logs of the dask workers. Good for debugging resource issues or anything that doesn't show up as an obvious error in the other logs.
 - `/fred/oz513/CASA` - Or whatever you set `.needle.dev.yaml`'s `data.casa_dir` to. Holds the logs for CASA operations performed during the pipeline. CASA failures can be hard to diagnose without these.
