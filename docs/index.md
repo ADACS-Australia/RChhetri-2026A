@@ -18,7 +18,7 @@ Host ozstar
 
 The host name is important as Needle will default to using _OzStar_ for its deployment functionality.
 
-If you're unfamiliar with setting up host aliases, Swinburne has a helpful [tip](https://supercomputing.swin.edu.au/docs/1-getting_started/Access.html#access-data-mover-nodes) that explains the method.
+If you're unfamiliar with setting up host aliases, Swinburne has a helpful [tip](https://supercomputing.swin.edu.au/docs/access/ssh-access.html#optional-ssh-shortcuts-and-keep-alive) that explains the method.
 
 You can test that it's setup properly by running `ssh ozstar`. If you can login, you've done it right.
 

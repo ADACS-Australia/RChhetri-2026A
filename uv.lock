@@ -1441,6 +1441,7 @@ dependencies = [
     { name = "prefect" },
     { name = "prefect-docker" },
     { name = "pydantic" },
+    { name = "python-dotenv" },
     { name = "pyvo" },
     { name = "requests" },
 ]
@@ -1483,6 +1484,7 @@ requires-dist = [
     { name = "prefect-docker", specifier = ">=0.7.1" },
     { name = "pydantic", specifier = ">=2.12.5" },
     { name = "pytest", marker = "extra == 'tests'", specifier = ">=9,<10" },
+    { name = "python-dotenv", specifier = ">=1.0" },
     { name = "pyvo", specifier = ">=1.10.0" },
     { name = "requests", specifier = ">=2.19" },
 ]
