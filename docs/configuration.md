@@ -265,7 +265,3 @@ The example above shows the common fields. The cluster config also supports:
 - `container.env` - environment variables to set inside the container.
 - `container.writable` - mount the container as writable (default `false`).
 - `slurm.queue` - SLURM queue/partition to submit to.
-- `type: local` with `local.cores` and `local.memory` - run container workers locally instead of submitting to SLURM.
-
-`type` must be either `slurm` or `local`. A `slurm` section is required when `type` is `slurm`; the `local` section is
-optional when `type` is `local`.
