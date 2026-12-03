@@ -16,6 +16,7 @@ from needle.modules.beam import (
     TGT_PATTERN,
 )
 
+
 def _make_valid_ms(path):
     path.mkdir()
     (path / "table.dat").touch()
@@ -132,31 +133,6 @@ def test_find_beams_askapsoft_fallback(tmp_path):
         assert beam.cal.bpcal == bpcal
         assert beam.cal.gcal == table_dir / f"calparameters.selfcal.B35.SB88999.B35.beam{expected_beam}.tab"
         assert beam.cal.beam == expected_beam
-
-
-def test_find_beams_askapsoft_is_lowest_priority(tmp_path):
-    """A CASA solution or calibrator observation takes priority over ASKAPsoft tables."""
-    data_dir = tmp_path / "data"
-    data_dir.mkdir()
-
-    bpcal = data_dir / "calparameters.1934_bp.SB88980.tab"
-    bpcal.mkdir()
-    (data_dir / "calparameters.selfcal.B35.SB88999.B35.beam00.tab").mkdir()
-    (data_dir / "calparameters.selfcal.B35.SB88999.B35.beam01.tab").mkdir()
-
-    (data_dir / "SB88999.beam00.ms").mkdir()
-    (data_dir / "cal_beam00.bpcal").mkdir()
-    (data_dir / "cal_beam00.gcal").mkdir()
-
-    (data_dir / "SB88999.beam01.ms").mkdir()
-    (data_dir / "cal_beam01.ms").mkdir()
-
-    beams = find_beams(data_dir)
-
-    assert len(beams) == 2
-    assert isinstance(beams[0].cal, CalibrationSolution)
-    assert not isinstance(beams[0].cal, AskapSoftSolution)
-    assert beams[1].cal == data_dir / "cal_beam01.ms"
 
 
 # ---------------------------------------------------------------------

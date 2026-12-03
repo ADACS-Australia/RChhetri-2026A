@@ -36,7 +36,7 @@ FORMAT_PRIORITY = (".mir", ".uvfits", ".ms")
 
 # Calibration inputs in increasing priority order. Later sources replace earlier ones, Calibrated measurement sets are
 # handled separately and always win.
-CAL_INPUT_PRIORITY = ("calibrator", "askapsoft" "solution")
+CAL_INPUT_PRIORITY = ("calibrator", "askapsoft", "solution")
 
 
 ## Indexing helpers ##
