@@ -153,15 +153,12 @@ def _build_cal_inputs(
 
     askap_inputs: dict[str, CalInput] = {}
     if askap_gcals and askap_bpcal is None:
-        logger.warning(
-            f"ASKAPsoft gain tables found with no bandpass table, ignoring for beams: {sorted(askap_gcals)}"
-        )
+        logger.warning(f"ASKAPsoft gain tables found with no bandpass table, ignoring for beams: {sorted(askap_gcals)}")
     elif askap_bpcal is not None and not askap_gcals:
         logger.warning(f"ASKAPsoft bandpass table found with no gain tables, ignoring: {askap_bpcal}")
     elif askap_bpcal is not None:
         askap_inputs = {
-            beam: AskapSoftSolution(bpcal=askap_bpcal, gcal=gcal, beam=beam)
-            for beam, gcal in askap_gcals.items()
+            beam: AskapSoftSolution(bpcal=askap_bpcal, gcal=gcal, beam=beam) for beam, gcal in askap_gcals.items()
         }
         if overlap := askap_inputs.keys() & (calibrators.keys() | solved):
             logger.info(
@@ -243,9 +240,7 @@ def find_beams(
     # A calibrated MS makes the raw inputs for that beam redundant, so drop them before matching. This also avoids
     # spurious "unmatched" warnings for beams that are already done.
     done = set(calibrated)
-    if superseded := done & (
-        targets.keys() | calibrators.keys() | bpcals.keys() | gcals.keys() | askap_gcals.keys()
-    ):
+    if superseded := done & (targets.keys() | calibrators.keys() | bpcals.keys() | gcals.keys() | askap_gcals.keys()):
         logger.info(f"Beams with a calibrated MS, ignoring raw target/calibrator inputs: {sorted(superseded)}")
 
     cal_inputs = _build_cal_inputs(

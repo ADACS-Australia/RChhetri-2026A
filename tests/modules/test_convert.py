@@ -10,10 +10,7 @@ from needle.modules.beam import BPCAL_PATTERN, GCAL_PATTERN
 from needle.modules.convert import (
     ConvertCalibrationContext,
     ConvertContext,
-    _bandpass_for_beam,
-    _gain_for_beam,
-    _resample_bandpass,
-    _to_seconds,
+    convert_askapsoft_calibration,
     convert_to_ms,
 )
 
@@ -65,13 +62,13 @@ def test_convert_to_ms(mock_execute, tmp_path):
 
 
 def test_to_seconds_converts_days():
-    assert np.allclose(_to_seconds([1.0, 2.0], "d"), [86400.0, 172800.0])
-    assert np.allclose(_to_seconds([1.0, 2.0], "s"), [1.0, 2.0])
+    assert np.allclose(ConvertCalibrationContext._to_seconds([1.0, 2.0], "d"), [86400.0, 172800.0])
+    assert np.allclose(ConvertCalibrationContext._to_seconds([1.0, 2.0], "s"), [1.0, 2.0])
 
 
 def test_to_seconds_rejects_unknown_units():
     with pytest.raises(ValueError, match="Unsupported TIME unit"):
-        _to_seconds([1.0], "h")
+        ConvertCalibrationContext._to_seconds([1.0], "h")
 
 
 def test_bandpass_for_beam_selects_beam_and_splits_channels():
@@ -85,7 +82,7 @@ def test_bandpass_for_beam_selects_beam_and_splits_channels():
                 for b in range(nbeam):
                     data[c * 2 + p, a, b, 0] = complex(c + 10 * a + 100 * b, p)
 
-    bp, bpv = _bandpass_for_beam(data, valid, beam=2)
+    bp, bpv = ConvertCalibrationContext._bandpass_for_beam(data, valid, beam=2)
 
     assert bp.shape == (2, nchan, nant)
     assert bpv.shape == (2, nchan, nant)
@@ -97,9 +94,9 @@ def test_bandpass_for_beam_selects_beam_and_splits_channels():
 
 def test_bandpass_for_beam_rejects_bad_shapes():
     with pytest.raises(ValueError, match="not divisible by 2"):
-        _bandpass_for_beam(np.zeros((3, 2, 2, 1)), np.ones((3, 2, 2, 1)), 0)
+        ConvertCalibrationContext._bandpass_for_beam(np.zeros((3, 2, 2, 1)), np.ones((3, 2, 2, 1)), 0)
     with pytest.raises(ValueError, match="outside the BANDPASS beam axis"):
-        _bandpass_for_beam(np.zeros((4, 2, 2, 1)), np.ones((4, 2, 2, 1)), 2)
+        ConvertCalibrationContext._bandpass_for_beam(np.zeros((4, 2, 2, 1)), np.ones((4, 2, 2, 1)), 2)
 
 
 def test_gain_for_beam_uses_preferred_valid_plane():
@@ -108,7 +105,7 @@ def test_gain_for_beam_uses_preferred_valid_plane():
     valid[:, :, 2, :] = True
     data[:, :, 2, :] = 7 + 1j
 
-    gain, gain_valid = _gain_for_beam(data, valid, preferred_beam=0)
+    gain, gain_valid = ConvertCalibrationContext._gain_for_beam(data, valid, preferred_beam=0)
 
     assert gain.shape == (2, 3, 2)
     assert gain_valid.shape == (2, 3, 2)
@@ -119,14 +116,14 @@ def test_gain_for_beam_uses_preferred_valid_plane():
 def test_resample_bandpass():
     bp = np.ones((2, 4, 3), dtype=complex)
     bpv = np.ones((2, 4, 3), dtype=bool)
-    out, outv = _resample_bandpass(bp, bpv, 8)
+    out, outv = ConvertCalibrationContext._resample_bandpass(bp, bpv, 8)
     assert out.shape == (2, 8, 3)
     assert outv.shape == (2, 8, 3)
     assert np.allclose(out, 1)
     assert np.all(outv)
 
 
-def test_convert_calibration_context_paths_and_cmd(tmp_path):
+def test_convert_calibration_context_paths(tmp_path):
     bpcal = tmp_path / "calparameters.1934_bp.SB88980.tab"
     gcal = tmp_path / "beam00" / "calparameters.selfcal.B35.SB88999.B35.beam00.tab"
     target = tmp_path / "target.ms"
@@ -141,10 +138,23 @@ def test_convert_calibration_context_paths_and_cmd(tmp_path):
     assert re.match(BPCAL_PATTERN, ctx.bpcal_output.name)
     assert re.match(GCAL_PATTERN, ctx.gcal_output.name)
 
-    cmd = ctx.cmd[0]
-    assert cmd[:2] == ["python3", "-c"]
-    assert "convert_askapsoft_calibration" in cmd[2]
-    assert str(bpcal) in cmd[2]
-    assert str(gcal) in cmd[2]
-    assert str(target) in cmd[2]
-    assert "'00'" in cmd[2]
+    # The context is submitted directly to Dask, so only its output paths need to be stable.
+    assert ctx.output.bpcal.parent == gcal.parent
+    assert ctx.output.gcal.parent == gcal.parent
+
+
+def test_convert_askapsoft_calibration_takes_context(tmp_path):
+    """The module entry point accepts the same context object that is submitted to Dask."""
+    bpcal = tmp_path / "bp.tab"
+    gcal = tmp_path / "beam06" / "gain.tab"
+    target = tmp_path / "target.ms"
+    cal = AskapSoftSolution(bpcal=bpcal, gcal=gcal, beam="06")
+    ctx = ConvertCalibrationContext(cal=cal, tgt=target, overwrite=True)
+
+    # No CASA is available in the unit-test environment, so stop before reading any tables.
+    with patch(
+        "needle.modules.convert.ConvertCalibrationContext._read_calibration_column",
+        side_effect=RuntimeError("stop"),
+    ):
+        with pytest.raises(RuntimeError, match="stop"):
+            convert_askapsoft_calibration(ctx)
