@@ -2,7 +2,7 @@ import logging
 from pathlib import Path
 
 from needle.config.base import NeedleModel
-from needle.config.calibrate import CalInput
+from needle.config.calibrate import AskapSoftSolution, CalInput
 
 logger = logging.getLogger(__name__)
 
@@ -54,6 +54,10 @@ class BeamPair(NeedleModel):
         new_dir.mkdir(parents=False, exist_ok=True, mode=0o770)
         if isinstance(self.cal, Path):
             self.cal = _move(self.cal, new_dir)
+        elif isinstance(self.cal, AskapSoftSolution):
+            # The ASKAPsoft bandpass table covers every beam and is shared, so leave it in place. Only the per-beam
+            # gain table belongs in this beam's directory.
+            self.cal.gcal = _move(self.cal.gcal, new_dir)
         else:
             self.cal.bpcal = _move(self.cal.bpcal, new_dir)
             self.cal.gcal = _move(self.cal.gcal, new_dir)
