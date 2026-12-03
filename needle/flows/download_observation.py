@@ -52,6 +52,7 @@ TARGET_PRODUCT_SUFFIX = ".uvfits.tar"
 CALIBRATOR_PRODUCT_SUFFIX = ".ms.tar"
 CALIBRATION_EVALUATION_FORMAT = "calibration"
 CALIBRATION_DIRNAME = "CalibrationTables"
+CALIBRATION_FILENAME_HINT = "calibration-metadata-processing-logs"
 
 _SAFE_ID = re.compile(r"^[A-Za-z0-9_.\-]+$")
 _BEAM = re.compile(r"beam(?P<beam>\d{2,3})", re.IGNORECASE)
@@ -98,10 +99,38 @@ def _calibration_query(sbid: int) -> str:
     """
 
 
-def _validate_calibration_product(table) -> None:
-    """Require exactly one calibration evaluation file for the target observation."""
-    if len(table) != 1:
-        raise ValueError(f"Expected 1 calibration evaluation file, found {len(table)}")
+def _select_calibration_product(table):
+    """Select the calibration evaluation file that contains the CalibrationTables directory.
+
+    CASDA can return multiple evaluation files with format='calibration'. Prefer the ASKAPsoft
+    calibration-metadata-processing-logs tar, which is the one that carries ``CalibrationTables``. If that filename is
+    absent, fall back to the newest/largest candidate.
+    """
+    if len(table) == 0:
+        raise ValueError("Expected at least one calibration evaluation file, found 0")
+
+    indices = [
+        index
+        for index, row in enumerate(table)
+        if CALIBRATION_FILENAME_HINT in str(row["filename"]).lower()
+    ]
+    if not indices:
+        indices = list(range(len(table)))
+
+    def _sort_key(index: int):
+        row = table[index]
+        try:
+            released = str(row["released_date"])
+        except (KeyError, IndexError):
+            released = ""
+        try:
+            filesize = int(row["filesize"])
+        except (KeyError, IndexError, TypeError, ValueError):
+            filesize = 0
+        return released, filesize
+
+    selected = max(indices, key=_sort_key)
+    return table[selected : selected + 1]
 
 
 def _casda_client() -> Casda:
@@ -377,14 +406,16 @@ def stage_downloads(
                     }
                 )
 
-        calibration_table = (
+        calibration_candidates = (
             TapPlus(url=CASDA_TAP_URL).launch_job(_calibration_query(target_sbid)).get_results()
         )
-        _validate_calibration_product(calibration_table)
+        calibration_table = _select_calibration_product(calibration_candidates)
+        logger.info(f"Selected calibration evaluation file: {calibration_table[0]['filename']}")
         calibration_urls = _staged_urls(casda, calibration_table)
         _append_log(
             log_path,
-            f"staging calibration SBID {target_sbid}: staged {len(calibration_urls)} file(s)",
+            f"staging calibration SBID {target_sbid}: selected {calibration_table[0]['filename']}; "
+            f"staged {len(calibration_urls)} file(s)",
         )
         for row, url in zip(calibration_table, calibration_urls):
             items.append(

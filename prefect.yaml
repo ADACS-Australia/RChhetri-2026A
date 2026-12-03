@@ -7,10 +7,6 @@ pull:
       id: clone-step
       repository: https://github.com/ADACS-Australia/RChhetri-2026A.git
       branch: main
-  - prefect.deployments.steps.run_shell_script:
-      directory: "{{ clone-step.directory }}"
-      script: bash scripts/install_dependencies.sh
-      stream_output: true
 
 deployments:
   # This deployment is triggered by the casda-query flow via run_deployment().
