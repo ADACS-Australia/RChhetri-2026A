@@ -146,6 +146,30 @@ needle deploy prod --restart-workers
 needle deploy dev
 ```
 
+### Updating registered deployments
+
+`needle deploy` updates the remote checkout, environment files, image, and workers, but it does **not** update
+deployments already registered with Prefect. The pull steps in `prefect.yaml` (including the git branch Prefect clones)
+are stored with the deployment when it is registered, so changing `prefect.yaml` alone has no effect on existing
+deployments.
+
+After changing `prefect.yaml`, re-register the deployments from a checkout containing the updated file:
+
+```bash
+prefect deploy --all
+```
+
+Do not set schedules for the deployments
+
+You can confirm the deployment details with (for example):
+
+```bash
+prefect deployment inspect 'download-observation/download-observation-ozstar' --output json
+```
+
+No worker restart is normally required after re-registering: each flow run fetches a fresh workspace using the updated
+pull step. If you also changed code that runs inside the pipeline container, rebuild/redeploy the SIF as usual.
+
 Image building is not part of the deploy command. Build the SIF with `make apptainer` (or `make all`), then pass it
 with `--upload-image PATH`. Deployment uploads that SIF to the `container.image` path from the environment's cluster
 config. For development, if the config has no `container.image`, it falls back to
