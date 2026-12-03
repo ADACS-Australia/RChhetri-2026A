@@ -453,13 +453,14 @@ def trigger_pipeline(
 )
 def download_observation(
     target_sbid: int,
+    calibrator_sbid: int | None = None,
     cfg_path: Path | None = None,
-    **kwargs,
 ) -> dict[str, Any]:
     """Download the target observation's visibilities and ASKAPsoft calibration tables from CASDA.
 
     A ``calibrator_sbid`` may still be supplied by the caller for compatibility, but it is ignored.
     """
+    _ = calibrator_sbid  # Accepted for compatibility with the casda-query flow; no longer used.
     logger = get_run_logger()
     cfg = NeedleConfig.from_yaml(cfg_path) if cfg_path else NeedleConfig.get_config()
 
