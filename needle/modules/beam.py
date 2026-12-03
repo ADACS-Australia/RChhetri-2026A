@@ -95,8 +95,8 @@ def _find_beam_dirs(search_dir: Path, pattern: str) -> list[Path]:
 def _askap_table_dirs(search_dir: Path, beam_dirs: list[Path]) -> list[Path]:
     """Directories that may hold ASKAPsoft calibration tables.
 
-    ASKAPsoft often groups tables into a subdirectory (for example `B35/`), so the immediate subdirectories are
-    searched as well. Data products such as `.ms`, `.mir` and `.tab` directories are not descended into.
+    ASKAPsoft often groups tables into subdirectories (for example `CalibrationTables/B35/`), so two levels of
+    subdirectories are searched. Data products such as `.ms`, `.mir` and `.tab` directories are not descended into.
     """
     subdirs = [
         p
@@ -106,7 +106,16 @@ def _askap_table_dirs(search_dir: Path, beam_dirs: list[Path]) -> list[Path]:
         and p.suffix not in (*FORMAT_PRIORITY, ".tab")
         and p not in beam_dirs
     ]
-    return [search_dir, *subdirs, *beam_dirs]
+    nested = [
+        p
+        for subdir in subdirs
+        for p in sorted(subdir.iterdir())
+        if p.is_dir()
+        and not p.name.startswith(".")
+        and p.suffix not in (*FORMAT_PRIORITY, ".tab")
+        and p not in beam_dirs
+    ]
+    return [search_dir, *subdirs, *nested, *beam_dirs]
 
 
 def _index_single(directories: list[Path], pattern: str) -> Path | None:
