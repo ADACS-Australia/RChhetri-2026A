@@ -6,8 +6,7 @@ Each beam resolves to one of:
 - a `CalibratedBeam`: an already calibrated measurement set, ready to use, or
 - a `BeamPair`: a target matched with its calibrator observation or calibration solution.
 
-A calibrated measurement set supersedes any raw target/calibrator files for the same beam. Calibrator observations and
-CASA solutions supersede ASKAPsoft `.tab` solutions, which are only used as a fallback.
+A calibrated measurement set supersedes any raw target/calibrator files for the same beam.
 """
 
 import logging
@@ -16,6 +15,7 @@ from pathlib import Path
 
 from needle.config.beam import BeamInput, BeamPair, CalibratedBeam
 from needle.config.calibrate import AskapSoftSolution, CalibrationSolution, CalInput
+from needle.lib.validate import is_valid_ms
 
 logger = logging.getLogger(__name__)
 
@@ -34,10 +34,9 @@ ASKAP_GCAL_PATTERN = r"^calparameters\..*selfcal.*?beam(?P<beam>\d{2})(?!\d).*\.
 # Priority of formats to use. Best last.
 FORMAT_PRIORITY = (".mir", ".uvfits", ".ms")
 
-# Calibration inputs in increasing priority order. Later sources replace earlier ones, so ASKAPsoft tables are only
-# used when a beam has no CASA calibration solution and no calibrator observation. Calibrated measurement sets are
+# Calibration inputs in increasing priority order. Later sources replace earlier ones, Calibrated measurement sets are
 # handled separately and always win.
-CAL_INPUT_PRIORITY = ("askapsoft", "calibrator", "solution")
+CAL_INPUT_PRIORITY = ("calibrator", "askapsoft" "solution")
 
 
 ## Indexing helpers ##
@@ -54,9 +53,13 @@ def _observation_name(path: Path, pattern: str) -> str:
 def _sort_key(path: Path) -> tuple[int, str]:
     """Order by format preference, then name so ties are deterministic.
 
+    An incomplete `.ms` is ranked with the non-competing suffixes so a still-present `.uvfits`/`.mir` source wins.
     Suffixes not in the list (.bpcal, .gcal) get -1; they never compete, so it makes no difference.
     """
-    rank = FORMAT_PRIORITY.index(path.suffix) if path.suffix in FORMAT_PRIORITY else -1
+    if path.suffix == ".ms" and not is_valid_ms(path):
+        rank = -1
+    else:
+        rank = FORMAT_PRIORITY.index(path.suffix) if path.suffix in FORMAT_PRIORITY else -1
     return rank, path.name
 
 
@@ -135,11 +138,7 @@ def _build_cal_inputs(
     askap_bpcal: Path | None,
     askap_gcals: dict[str, Path],
 ) -> dict[str, CalInput]:
-    """Choose one calibration input per beam.
-
-    Priority is given by `CAL_INPUT_PRIORITY`: a CASA solution (needs both .bpcal and .gcal) beats a calibrator
-    observation, which beats the ASKAPsoft fallback tables.
-    """
+    """Choose one calibration input per beam."""
     solved = bpcals.keys() & gcals.keys()
 
     if bp_only := bpcals.keys() - gcals.keys():

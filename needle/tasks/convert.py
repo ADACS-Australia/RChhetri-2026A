@@ -14,6 +14,7 @@ from needle.modules.convert import (
 )
 from needle.lib.names import NeedleNames
 from needle.lib.logging import beam_logger
+from needle.lib.validate import is_valid_ms
 
 
 @task(cache_policy=NO_CACHE, task_run_name="convert_beam{beam.beam}")
@@ -35,6 +36,11 @@ def convert_beam_task(
         tgt = beam.tgt
         ctx = ConvertContext(input=beam.tgt)
         if beam.tgt.suffix == ".ms":
+            if not is_valid_ms(beam.tgt):
+                raise ValueError(
+                    f"Target measurement set {beam.tgt} is incomplete. Remove it and rerun, or restore the original "
+                    f".uvfits/.mir source so it can be reconverted."
+                )
             logger.info(f"No need to run conversion. Already in desired format: {beam.tgt}")
         else:
             logger.info(f"Creating measurement set from {beam.tgt}")

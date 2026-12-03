@@ -44,8 +44,7 @@ class CalibrationSolution(NeedleModel):
 class AskapSoftSolution(CalibrationSolution):
     """A calibration solution written by ASKAPsoft as plain casacore `.tab` tables.
 
-    These are a fallback for beams that have no CASA calibration solution or calibrator observation. They must be
-    converted to CASA calibration tables before they can be used with applycal.
+    They must be converted to CASA calibration tables before they can be used with applycal.
     """
 
     beam: str

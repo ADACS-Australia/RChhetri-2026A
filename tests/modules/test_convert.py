@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 
 from needle.config.calibrate import AskapSoftSolution
+from needle.lib.validate import MS_REQUIRED_SUBTABLES
 from needle.modules.beam import BPCAL_PATTERN, GCAL_PATTERN
 from needle.modules.convert import (
     ConvertCalibrationContext,
@@ -13,6 +14,15 @@ from needle.modules.convert import (
     convert_askapsoft_calibration,
     convert_to_ms,
 )
+
+
+def _make_valid_ms(path: Path) -> Path:
+    path.mkdir()
+    (path / "table.dat").touch()
+    for subtable in MS_REQUIRED_SUBTABLES:
+        (path / subtable).mkdir()
+        (path / subtable / "table.dat").touch()
+    return path
 
 
 def test_convert_context_cmd_uvfits():
@@ -54,6 +64,46 @@ def test_convert_to_ms(mock_execute, tmp_path):
     result = convert_to_ms(ctx)
     assert result == tmp_path / "test.ms"
     assert mock_execute.called
+
+
+@patch("needle.modules.needle_context.SubprocessExecContext.execute")
+def test_convert_to_ms_replaces_incomplete_output(mock_execute, tmp_path):
+    """An interrupted previous conversion must not be reused."""
+    mock_execute.return_value = [MagicMock(stdout="done", stderr="")]
+    input_path = tmp_path / "test.uvfits"
+    input_path.touch()
+    incomplete = tmp_path / "test.ms"
+    incomplete.mkdir()
+    (incomplete / "table.dat").touch()
+
+    ctx = ConvertContext(input=input_path)
+    result = convert_to_ms(ctx)
+
+    assert result == incomplete
+    assert mock_execute.called
+
+
+@patch("needle.modules.needle_context.SubprocessExecContext.execute")
+def test_convert_to_ms_rejects_incomplete_ms_input(mock_execute, tmp_path):
+    incomplete = tmp_path / "test.ms"
+    incomplete.mkdir()
+    (incomplete / "table.dat").touch()
+
+    with pytest.raises(ValueError, match="not a complete measurement set"):
+        convert_to_ms(ConvertContext(input=incomplete))
+    assert not mock_execute.called
+
+
+@patch("needle.modules.needle_context.SubprocessExecContext.execute")
+def test_convert_to_ms_reuses_valid_ms_output(mock_execute, tmp_path):
+    input_path = tmp_path / "test.uvfits"
+    input_path.touch()
+    _make_valid_ms(tmp_path / "test.ms")
+
+    result = convert_to_ms(ConvertContext(input=input_path))
+
+    assert result == tmp_path / "test.ms"
+    assert not mock_execute.called
 
 
 # ---------------------------------------------------------------------

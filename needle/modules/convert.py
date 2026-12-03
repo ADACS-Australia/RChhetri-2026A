@@ -14,6 +14,7 @@ import click
 from needle.config.calibrate import AskapSoftSolution, CalibrationSolution
 from needle.modules.needle_context import NeedleContext, SubprocessExecContext
 from needle.lib.casa import set_casa_config
+from needle.lib.validate import is_valid_ms
 
 logger = logging.getLogger(__name__)
 
@@ -396,9 +397,17 @@ def convert_to_ms(ctx: ConvertContext) -> Path:
     :return: The written measurement set path
     """
     set_casa_config()
+    if ctx.input.suffix == ".ms":
+        if not is_valid_ms(ctx.input):
+            raise ValueError(f"Input is not a complete measurement set: {ctx.input}")
+        return ctx.input
+
     if ctx.output.exists():
-        logger.warning(f"Expected output file '{ctx.output}' already exists. Will not overwrite")
-        return ctx.output
+        if is_valid_ms(ctx.output):
+            logger.warning(f"Expected output file '{ctx.output}' already exists. Will not overwrite")
+            return ctx.output
+        logger.warning(f"Existing output '{ctx.output}' is not a complete measurement set. Removing and reconverting.")
+        shutil.rmtree(ctx.output)
 
     logger.info("Executing conversion to MS")
     ctx.log_cmd()

@@ -3,6 +3,7 @@ import re
 import pytest
 
 from needle.config.calibrate import AskapSoftSolution, CalibrationSolution
+from needle.lib.validate import MS_REQUIRED_SUBTABLES
 from needle.modules.beam import (
     find_beams,
     ASKAP_BPCAL_PATTERN,
@@ -14,6 +15,15 @@ from needle.modules.beam import (
     GCAL_PATTERN,
     TGT_PATTERN,
 )
+
+def _make_valid_ms(path):
+    path.mkdir()
+    (path / "table.dat").touch()
+    for subtable in MS_REQUIRED_SUBTABLES:
+        (path / subtable).mkdir()
+        (path / subtable / "table.dat").touch()
+    return path
+
 
 # ---------------------------------------------------------------------
 # find_beams tests
@@ -67,6 +77,37 @@ def test_find_beams_custom_patterns(tmp_path):
     assert pairs[0].name == "T"
     assert pairs[0].tgt == data_dir / "T01.ms"
     assert pairs[0].cal == data_dir / "C01.ms"
+
+
+def test_find_beams_prefers_valid_ms_over_source(tmp_path):
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+
+    ms = _make_valid_ms(data_dir / "SB88999.beam00.ms")
+    (data_dir / "SB88999.beam00.uvfits").touch()
+    (data_dir / "cal_beam00.ms").mkdir()
+
+    beams = find_beams(data_dir)
+
+    assert len(beams) == 1
+    assert beams[0].tgt == ms
+
+
+def test_find_beams_ignores_incomplete_ms_when_source_exists(tmp_path):
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+
+    incomplete = data_dir / "SB88999.beam00.ms"
+    incomplete.mkdir()
+    (incomplete / "table.dat").touch()
+    source = data_dir / "SB88999.beam00.uvfits"
+    source.touch()
+    (data_dir / "cal_beam00.ms").mkdir()
+
+    beams = find_beams(data_dir)
+
+    assert len(beams) == 1
+    assert beams[0].tgt == source
 
 
 def test_find_beams_askapsoft_fallback(tmp_path):
