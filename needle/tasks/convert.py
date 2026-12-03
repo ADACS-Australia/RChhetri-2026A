@@ -5,17 +5,24 @@ from distributed import Client
 from prefect.cache_policies import NO_CACHE
 
 from needle.config.beam import BeamInput, BeamPair, CalibratedBeam
-from needle.config.calibrate import CalibrationSolution
-from needle.modules.convert import convert_to_ms, ConvertContext
+from needle.config.calibrate import AskapSoftSolution, CalibrationSolution
+from needle.modules.convert import (
+    ConvertCalibrationContext,
+    ConvertContext,
+    convert_askapsoft_calibration,
+    convert_to_ms,
+)
 from needle.lib.names import NeedleNames
 from needle.lib.logging import beam_logger
 
 
 @task(cache_policy=NO_CACHE, task_run_name="convert_beam{beam.beam}")
-def convert_beam_task(client: Client, beam: BeamInput, log_level: str = "INFO", **kwargs) -> BeamInput:
+def convert_beam_task(
+    client: Client, beam: BeamInput, log_level: str = "INFO", overwrite: bool = False, **kwargs
+) -> BeamInput:
     """Convert a raw beam beam to measurement sets.
     Uses existing .ms files if already present, otherwise converts.
-    Will not attempt to operate on calibration solutions.
+    Will not attempt to operate on calibration solutions, except to convert ASKAPsoft tables to CASA format.
     """
     fn_inputs = {k: v for k, v in locals().items() if k != "client"}.items()
     with beam_logger(NeedleNames(path=beam.path).beam_dir, log_level) as logger:
@@ -35,11 +42,27 @@ def convert_beam_task(client: Client, beam: BeamInput, log_level: str = "INFO", 
 
         f_cal = None
         cal = beam.cal
-        if isinstance(beam.cal, CalibrationSolution) or beam.cal.suffix == ".ms":
-            logger.info(f"No need to run conversion. Already in desired format: {beam.cal}")
+        if isinstance(cal, AskapSoftSolution):
+            # The target MS supplies the CASA calibration table metadata, so its conversion must finish first.
+            if f_tgt:
+                tgt = f_tgt.result()
+                f_tgt = None
+                logger.info(f"Completed measurement set conversion for {beam.tgt.name}")
+            cal_ctx = ConvertCalibrationContext(cal=cal, tgt=tgt, overwrite=overwrite)
+            if cal_ctx.output.exists() and not overwrite:
+                logger.info(f"Found existing CASA calibration solution: {cal_ctx.output}\nWill not recreate.")
+                cal = cal_ctx.output
+            else:
+                logger.info(
+                    f"Converting ASKAPsoft calibration tables to CASA format: {cal.bpcal.name}, {cal.gcal.name}"
+                )
+                cal = client.submit(convert_askapsoft_calibration, cal_ctx).result()
+                logger.info(f"Completed CASA calibration table conversion: {cal.bpcal.name}, {cal.gcal.name}")
+        elif isinstance(cal, CalibrationSolution) or cal.suffix == ".ms":
+            logger.info(f"No need to run conversion. Already in desired format: {cal}")
         else:
-            ctx = ConvertContext(input=beam.cal)
-            logger.info(f"Creating measurement set from {beam.cal}")
+            ctx = ConvertContext(input=cal)
+            logger.info(f"Creating measurement set from {cal}")
             f_cal = client.submit(convert_to_ms, ctx)
         if f_tgt:
             tgt = f_tgt.result()

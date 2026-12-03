@@ -41,7 +41,26 @@ class CalibrationSolution(NeedleModel):
         return self.gcal.parents
 
 
-CalInput = Path | CalibrationSolution
+class AskapSoftSolution(CalibrationSolution):
+    """A calibration solution written by ASKAPsoft as plain casacore `.tab` tables.
+
+    These are a fallback for beams that have no CASA calibration solution or calibrator observation. They must be
+    converted to CASA calibration tables before they can be used with applycal.
+    """
+
+    beam: str
+    "Beam identifier e.g. '00'"
+
+    @model_validator(mode="after")
+    def validate_suffixes(self):
+        if self.gcal.suffix != ".tab":
+            raise ValueError(f"ASKAPsoft gain calibration table expected (.tab), got {self.gcal}")
+        if self.bpcal.suffix != ".tab":
+            raise ValueError(f"ASKAPsoft bandpass calibration table expected (.tab), got {self.bpcal}")
+        return self
+
+
+CalInput = Path | CalibrationSolution | AskapSoftSolution
 
 
 class SetjyConfig(NeedleModel):

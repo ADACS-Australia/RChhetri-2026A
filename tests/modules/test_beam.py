@@ -2,8 +2,11 @@ import re
 
 import pytest
 
+from needle.config.calibrate import AskapSoftSolution, CalibrationSolution
 from needle.modules.beam import (
     find_beams,
+    ASKAP_BPCAL_PATTERN,
+    ASKAP_GCAL_PATTERN,
     BEAM_DIR_PATTERN,
     BPCAL_PATTERN,
     CAL_PATTERN,
@@ -64,6 +67,55 @@ def test_find_beams_custom_patterns(tmp_path):
     assert pairs[0].name == "T"
     assert pairs[0].tgt == data_dir / "T01.ms"
     assert pairs[0].cal == data_dir / "C01.ms"
+
+
+def test_find_beams_askapsoft_fallback(tmp_path):
+    """ASKAPsoft tables are used when a beam has no CASA solution or calibrator observation."""
+    data_dir = tmp_path / "data"
+    table_dir = data_dir / "B35"
+    table_dir.mkdir(parents=True)
+
+    bpcal = data_dir / "calparameters.1934_bp.SB88980.tab"
+    bpcal.mkdir()
+
+    for beam in ("00", "01"):
+        (data_dir / f"SB88999.beam{beam}.ms").mkdir()
+        (table_dir / f"calparameters.selfcal.B35.SB88999.B35.beam{beam}.tab").mkdir()
+
+    beams = find_beams(data_dir)
+
+    assert len(beams) == 2
+    for beam, expected_beam in zip(beams, ("00", "01")):
+        assert beam.beam == expected_beam
+        assert isinstance(beam.cal, AskapSoftSolution)
+        assert beam.cal.bpcal == bpcal
+        assert beam.cal.gcal == table_dir / f"calparameters.selfcal.B35.SB88999.B35.beam{expected_beam}.tab"
+        assert beam.cal.beam == expected_beam
+
+
+def test_find_beams_askapsoft_is_lowest_priority(tmp_path):
+    """A CASA solution or calibrator observation takes priority over ASKAPsoft tables."""
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+
+    bpcal = data_dir / "calparameters.1934_bp.SB88980.tab"
+    bpcal.mkdir()
+    (data_dir / "calparameters.selfcal.B35.SB88999.B35.beam00.tab").mkdir()
+    (data_dir / "calparameters.selfcal.B35.SB88999.B35.beam01.tab").mkdir()
+
+    (data_dir / "SB88999.beam00.ms").mkdir()
+    (data_dir / "cal_beam00.bpcal").mkdir()
+    (data_dir / "cal_beam00.gcal").mkdir()
+
+    (data_dir / "SB88999.beam01.ms").mkdir()
+    (data_dir / "cal_beam01.ms").mkdir()
+
+    beams = find_beams(data_dir)
+
+    assert len(beams) == 2
+    assert isinstance(beams[0].cal, CalibrationSolution)
+    assert not isinstance(beams[0].cal, AskapSoftSolution)
+    assert beams[1].cal == data_dir / "cal_beam01.ms"
 
 
 # ---------------------------------------------------------------------
@@ -226,6 +278,63 @@ def test_gcal_pattern_matches(filename, beam):
 )
 def test_gcal_pattern_rejects(filename):
     assert not re.match(GCAL_PATTERN, filename)
+
+
+# ---------------------------------------------------------------------
+# ASKAPsoft calibration pattern tests
+# ---------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "filename",
+    [
+        "calparameters.1934_bp.SB88980.tab",
+        "calparameters.1934_bp.SB86396.tab",
+    ],
+)
+def test_askap_bpcal_pattern_matches(filename):
+    assert re.match(ASKAP_BPCAL_PATTERN, filename)
+
+
+@pytest.mark.parametrize(
+    "filename",
+    [
+        "calparameters.1934_bpleakage.SB88980.tab",
+        "calparameters.selfcal.B35.SB88999.B35.beam00.tab",
+        "cal_beam00.bpcal",
+        "calparameters.1934_bp.SB88980.tab.bak",
+    ],
+)
+def test_askap_bpcal_pattern_rejects(filename):
+    assert not re.match(ASKAP_BPCAL_PATTERN, filename)
+
+
+@pytest.mark.parametrize(
+    "filename, beam",
+    [
+        ("calparameters.selfcal.B35.SB88999.B35.beam00.tab", "00"),
+        ("calparameters.selfcal.B35.SB88999.B35.beam35.tab", "35"),
+    ],
+)
+def test_askap_gcal_pattern_matches(filename, beam):
+    m = re.match(ASKAP_GCAL_PATTERN, filename)
+
+    assert m
+    assert m.group("beam") == beam
+
+
+@pytest.mark.parametrize(
+    "filename",
+    [
+        "calparameters.1934_bp.SB88980.tab",
+        "calparameters.selfcal.B35.SB88999.B35.beam0.tab",
+        "calparameters.selfcal.B35.SB88999.B35.beam000.tab",
+        "calparameters.selfcal.B35.SB88999.B35.beam00.tab.bak",
+        "cal_beam00.gcal",
+    ],
+)
+def test_askap_gcal_pattern_rejects(filename):
+    assert not re.match(ASKAP_GCAL_PATTERN, filename)
 
 
 # ---------------------------------------------------------------------

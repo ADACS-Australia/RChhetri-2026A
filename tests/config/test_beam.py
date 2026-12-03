@@ -1,7 +1,7 @@
 import pytest
 
 from needle.config.beam import BeamPair
-from needle.config.calibrate import CalibrationSolution
+from needle.config.calibrate import AskapSoftSolution, CalibrationSolution
 
 
 @pytest.fixture
@@ -69,6 +69,26 @@ def test_move_cal_with_solution(tmp_path, mock_tgt, mock_cal_solution, no_umask)
     assert pair.cal.bpcal.exists()
     assert not orig_gcal.exists()
     assert not orig_bpcal.exists()
+    _assert_dir_mode(new_dir)
+
+
+def test_move_cal_with_askapsoft_solution(tmp_path, mock_tgt, no_umask):
+    bpcal = tmp_path / "calparameters.1934_bp.SB88980.tab"
+    gcal = tmp_path / "calparameters.selfcal.B35.SB88999.B35.beam00.tab"
+    bpcal.mkdir()
+    gcal.mkdir()
+    cal = AskapSoftSolution(bpcal=bpcal, gcal=gcal, beam="00")
+    pair = BeamPair(beam="00", name="tgt", tgt=mock_tgt, cal=cal)
+    new_dir = tmp_path / "new_location"
+
+    pair.move_cal(new_dir)
+
+    # The bandpass table is shared by all beams, so it stays where it is.
+    assert pair.cal.bpcal == bpcal
+    assert pair.cal.bpcal.exists()
+    assert pair.cal.gcal == new_dir / gcal.name
+    assert pair.cal.gcal.exists()
+    assert not gcal.exists()
     _assert_dir_mode(new_dir)
 
 
