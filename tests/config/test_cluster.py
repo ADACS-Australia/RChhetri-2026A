@@ -103,8 +103,10 @@ def test_to_cluster_slurm_calls_correct_class():
 
 
 def test_to_cluster_with_container_sets_casa_and_needle_env(tmp_path, monkeypatch):
-    monkeypatch.setenv("CASASITECONFIG", "/opt/casa/config")
-    monkeypatch.setenv("NEEDLE_CONFIG", "/custom/needle.yaml")
+    stable_casa = tmp_path / "stable_casa_config.py"
+    needle_cfg = tmp_path / "needle.yaml"
+    monkeypatch.setattr("needle.config.cluster._stable_casa_config_path", lambda: stable_casa)
+    monkeypatch.setenv("NEEDLE_CONFIG", str(needle_cfg))
 
     fake_image = tmp_path / "some_image.sif"
     fake_image.touch()
@@ -116,30 +118,29 @@ def test_to_cluster_with_container_sets_casa_and_needle_env(tmp_path, monkeypatc
     }
     cfg = ClusterConfig.load(data)
 
-    with (
-        patch("needle.config.cluster.set_casa_config") as mock_set_casa,
-        patch("needle.lib.cluster_local.SifLocalCluster") as mock_local_cls,
-    ):
+    with patch("needle.lib.cluster_local.SifLocalCluster") as mock_local_cls:
         cfg.to_cluster()
 
-        mock_set_casa.assert_called_once()
+        container = mock_local_cls.call_args.kwargs["container_cfg"]
 
-        # env vars propagated onto the container config
-        assert cfg.container.env["CASASITECONFIG"] == "/opt/casa/config"
-        assert cfg.container.env["NEEDLE_CONFIG"] == "/custom/needle.yaml"
+        # A stable copy is used rather than the potentially-ephemeral package path.
+        assert stable_casa.is_file()
+        assert container.env["CASASITECONFIG"] == str(stable_casa)
+        assert container.env["NEEDLE_CONFIG"] == str(needle_cfg)
+        assert f"{stable_casa}:{stable_casa}" in container.binds
+        assert f"{needle_cfg}:{needle_cfg}" in container.binds
 
-        # binds added for both config files
-        assert "/opt/casa/config:/opt/casa/config" in cfg.container.binds
-        assert "/custom/needle.yaml:/custom/needle.yaml" in cfg.container.binds
-
-        # container_cfg passed through to the cluster class
-        kwargs = mock_local_cls.call_args.kwargs
-        assert kwargs["container_cfg"] is cfg.container
+        # The original config object is not mutated, so repeated to_cluster() calls cannot accumulate binds.
+        assert container is not cfg.container
+        assert cfg.container.env == {}
+        assert cfg.container.binds == []
 
 
 def test_to_cluster_with_container_appends_extra_binds(tmp_path, monkeypatch):
-    monkeypatch.setenv("CASASITECONFIG", "/opt/casa/config")
-    monkeypatch.setenv("NEEDLE_CONFIG", "/custom/needle.yaml")
+    stable_casa = tmp_path / "stable_casa_config.py"
+    needle_cfg = tmp_path / "needle.yaml"
+    monkeypatch.setattr("needle.config.cluster._stable_casa_config_path", lambda: stable_casa)
+    monkeypatch.setenv("NEEDLE_CONFIG", str(needle_cfg))
 
     fake_image = tmp_path / "some_image.sif"
     fake_image.touch()
@@ -151,13 +152,10 @@ def test_to_cluster_with_container_appends_extra_binds(tmp_path, monkeypatch):
     }
     cfg = ClusterConfig.load(data)
 
-    with (
-        patch("needle.config.cluster.set_casa_config"),
-        patch("needle.lib.cluster_local.SifLocalCluster"),
-    ):
+    with patch("needle.lib.cluster_local.SifLocalCluster") as mock_local_cls:
         cfg.to_cluster(extra_binds=["/extra:/extra"])
 
-        assert "/extra:/extra" in cfg.container.binds
-        # existing binds (casa/needle configs) should still be there too
-        assert "/opt/casa/config:/opt/casa/config" in cfg.container.binds
-        assert "/custom/needle.yaml:/custom/needle.yaml" in cfg.container.binds
+        container = mock_local_cls.call_args.kwargs["container_cfg"]
+        assert "/extra:/extra" in container.binds
+        assert f"{stable_casa}:{stable_casa}" in container.binds
+        assert f"{needle_cfg}:{needle_cfg}" in container.binds
