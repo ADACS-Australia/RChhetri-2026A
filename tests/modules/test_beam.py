@@ -2,7 +2,7 @@ import re
 
 import pytest
 
-from needle.config.calibrate import AskapSoftSolution, CalibrationSolution
+from needle.config.calibrate import AskapSoftSolution
 from needle.lib.validate import MS_REQUIRED_SUBTABLES
 from needle.modules.beam import (
     find_beams,
@@ -114,10 +114,11 @@ def test_find_beams_ignores_incomplete_ms_when_source_exists(tmp_path):
 def test_find_beams_askapsoft_fallback(tmp_path):
     """ASKAPsoft tables are used when a beam has no CASA solution or calibrator observation."""
     data_dir = tmp_path / "data"
-    table_dir = data_dir / "B35"
+    calibration_dir = data_dir / "CalibrationTables"
+    table_dir = calibration_dir / "B35"
     table_dir.mkdir(parents=True)
 
-    bpcal = data_dir / "calparameters.1934_bp.SB88980.tab"
+    bpcal = calibration_dir / "calparameters.1934_bp.SB88980.tab"
     bpcal.mkdir()
 
     for beam in ("00", "01"):

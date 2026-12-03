@@ -3,18 +3,18 @@ Download flow for newly deposited CASDA observations, and the helper that regist
 
 The flow is triggered by the `casda-query` flow via
 ``run_deployment("download-observation/download-observation-ozstar", parameters={"target_sbid": ..., "calibrator_sbid": ...})``,
-so the flow name and parameter names below must stay in sync with that script. The deployment itself is defined in
-the repository's `prefect.yaml`.
+so the flow name and parameter names below must stay in sync with that script. The calibrator SBID is accepted for
+compatibility but is currently ignored. The deployment itself is defined in the repository's `prefect.yaml`.
 
 Credentials come from two Prefect Secret blocks, `casda-username` and `casda-password`. They are copied into the
 environment of the run, which is where `needle.lib.casda_login` reads them from.
 
 Downloads are staged on the login node, then downloaded concurrently by local worker threads, one per visibility.
-Target observations only have their `.uvfits.tar` products downloaded; calibrators use their `.ms.tar` products. Each
-visibility is extracted in its own scratch directory and installed into ``cfg.data.work_dir/SB<target_sbid>`` as
-either ``SB<target_sbid>_beamXX.uvfits`` or ``cal_SB<calibrator_sbid>_beamXX.ms``. Once the downloads validate, the
-flow triggers the ``needle-pipeline/needle-pipeline-ozstar`` deployment on the ``process-observation-ozstar`` work
-pool.
+Only the target observation's `.uvfits.tar` products are downloaded. Its calibration-metadata-processing-logs tar is
+also downloaded, but only the ``CalibrationTables`` directory is extracted and installed. Each product is extracted
+in its own scratch directory and installed into ``cfg.data.work_dir/SB<target_sbid>`` as either
+``SB<target_sbid>_beamXX.uvfits`` or ``CalibrationTables``. Once the downloads validate, the flow triggers the
+``needle-pipeline/needle-pipeline-ozstar`` deployment on the ``process-observation-ozstar`` work pool.
 """
 
 import os
@@ -50,6 +50,8 @@ PIPELINE_DEPLOYMENT = os.environ.get(
 )
 TARGET_PRODUCT_SUFFIX = ".uvfits.tar"
 CALIBRATOR_PRODUCT_SUFFIX = ".ms.tar"
+CALIBRATION_EVALUATION_FORMAT = "calibration"
+CALIBRATION_DIRNAME = "CalibrationTables"
 
 _SAFE_ID = re.compile(r"^[A-Za-z0-9_.\-]+$")
 _BEAM = re.compile(r"beam(?P<beam>\d{2,3})", re.IGNORECASE)
@@ -83,6 +85,23 @@ def _product_query(obs_id: str, kind: str) -> str:
             AND filename LIKE '%{suffix}'
         ORDER BY filename
     """
+
+
+def _calibration_query(sbid: int) -> str:
+    """ADQL query for the calibration-metadata-processing-logs tar of an observation."""
+    return f"""
+        SELECT *
+        FROM casda.observation_evaluation_file oef
+        INNER JOIN casda.observation o ON oef.observation_id = o.id
+        WHERE o.sbid = '{int(sbid)}'
+            AND oef.format = '{CALIBRATION_EVALUATION_FORMAT}'
+    """
+
+
+def _validate_calibration_product(table) -> None:
+    """Require exactly one calibration evaluation file for the target observation."""
+    if len(table) != 1:
+        raise ValueError(f"Expected 1 calibration evaluation file, found {len(table)}")
 
 
 def _casda_client() -> Casda:
@@ -156,6 +175,8 @@ def _append_log(log_path: Path, message: str) -> None:
 def _is_complete(path: Path, kind: str) -> bool:
     if kind == "target":
         return path.is_file() and path.stat().st_size > 0
+    if kind == "calibration":
+        return path.is_dir() and any(path.rglob("*.tab"))
     # A CASA MeasurementSet always has a table.dat; use it as the completeness marker.
     return path.is_dir() and (path / "table.dat").is_file()
 
@@ -238,25 +259,59 @@ def _extract_calibrator(tar_path: Path, scratch: Path) -> Path:
         return scratch / ms_root
 
 
+def _extract_calibration(tar_path: Path, scratch: Path) -> Path:
+    """Extract only the CalibrationTables directory from the calibration metadata tar."""
+    with tarfile.open(tar_path, mode="r:*") as tar:
+        members = tar.getmembers()
+
+        calibration_roots: set[Path] = set()
+        for member in members:
+            parts = Path(member.name).parts
+            for index, part in enumerate(parts):
+                if part == CALIBRATION_DIRNAME:
+                    calibration_roots.add(Path(*parts[: index + 1]))
+                    break
+
+        if len(calibration_roots) != 1:
+            raise ValueError(
+                f"Expected exactly one {CALIBRATION_DIRNAME} directory in {tar_path.name}, "
+                f"found {len(calibration_roots)}"
+            )
+
+        calibration_root = next(iter(calibration_roots))
+        to_extract = [
+            member
+            for member in members
+            if Path(member.name) == calibration_root or calibration_root in Path(member.name).parents
+        ]
+        tar.extractall(scratch, members=to_extract, filter="data")
+        return scratch / calibration_root
+
+
 def download_and_install(
     url: str,
     final_path: str,
     scratch_root: str,
     kind: str,
     sbid: int,
-    beam: int,
+    beam: int | None,
     filename: str,
 ) -> str:
     """Download one visibility, extract it, and install it in the target directory."""
     final = Path(final_path)
     log_path = final.parent / "download.log"
-    label = f"{kind} SB{sbid} beam{beam:02d}"
+    if kind == "calibration":
+        label = f"calibration SB{sbid}"
+        scratch_name = f"calibration-SB{sbid}-{uuid.uuid4().hex[:8]}"
+    else:
+        label = f"{kind} SB{sbid} beam{beam:02d}"
+        scratch_name = f"{kind}-SB{sbid}-beam{beam:02d}-{uuid.uuid4().hex[:8]}"
 
     if _is_complete(final, kind):
         _append_log(log_path, f"{label}: already complete at {final}; skipping")
         return str(final)
 
-    scratch = Path(scratch_root) / f"{kind}-SB{sbid}-beam{beam:02d}-{uuid.uuid4().hex[:8]}"
+    scratch = Path(scratch_root) / scratch_name
     scratch.mkdir(parents=True, exist_ok=False)
     _append_log(log_path, f"{label}: starting download of {filename}")
 
@@ -269,8 +324,10 @@ def download_and_install(
             extracted = _extract_target(tar_path, scratch)
         elif kind == "cal":
             extracted = _extract_calibrator(tar_path, scratch)
+        elif kind == "calibration":
+            extracted = _extract_calibration(tar_path, scratch)
         else:
-            raise ValueError(f"Unknown visibility kind {kind!r}")
+            raise ValueError(f"Unknown product kind {kind!r}")
 
         _append_log(log_path, f"{label}: extracted {extracted.name}")
         _install(extracted, final)
@@ -286,18 +343,17 @@ def download_and_install(
 @task(cache_policy=NO_CACHE, retries=2, retry_delay_seconds=300, timeout_seconds=6 * 3600)
 def stage_downloads(
     target_sbid: int,
-    calibrator_sbid: int,
     target_dir: Path,
     scratch_root: Path,
 ) -> list[dict[str, Any]]:
-    """Query and stage both observations, returning one download item per visibility."""
+    """Query and stage the target observation, returning one download item per product."""
     logger = get_run_logger()
     log_path = target_dir / "download.log"
     casda = _casda_client()
     items: list[dict[str, Any]] = []
 
     try:
-        for sbid, kind in ((target_sbid, "target"), (calibrator_sbid, "cal")):
+        for sbid, kind in ((target_sbid, "target"),):
             obs_id = _obs_id(sbid)
             table = TapPlus(url=CASDA_TAP_URL).launch_job(_product_query(obs_id, kind)).get_results()
             _validate_products(table, kind)
@@ -320,11 +376,33 @@ def stage_downloads(
                         "scratch_root": str(scratch_root),
                     }
                 )
+
+        calibration_table = (
+            TapPlus(url=CASDA_TAP_URL).launch_job(_calibration_query(target_sbid)).get_results()
+        )
+        _validate_calibration_product(calibration_table)
+        calibration_urls = _staged_urls(casda, calibration_table)
+        _append_log(
+            log_path,
+            f"staging calibration SBID {target_sbid}: staged {len(calibration_urls)} file(s)",
+        )
+        for row, url in zip(calibration_table, calibration_urls):
+            items.append(
+                {
+                    "url": url,
+                    "filename": str(row["filename"]),
+                    "kind": "calibration",
+                    "sbid": int(target_sbid),
+                    "beam": None,
+                    "final_path": str(target_dir / CALIBRATION_DIRNAME),
+                    "scratch_root": str(scratch_root),
+                }
+            )
     except Exception as exc:
         _append_log(log_path, f"staging FAILED: {type(exc).__name__}: {exc}")
         raise
 
-    expected = 2 * EXPECTED_VISIBILITIES
+    expected = EXPECTED_VISIBILITIES + 1
     if len(items) != expected:
         message = f"expected {expected} download items, built {len(items)}"
         _append_log(log_path, f"staging FAILED: {message}")
@@ -375,10 +453,13 @@ def trigger_pipeline(
 )
 def download_observation(
     target_sbid: int,
-    calibrator_sbid: int,
     cfg_path: Path | None = None,
+    **kwargs,
 ) -> dict[str, Any]:
-    """Download the visibilities of a target observation and its calibrator from CASDA."""
+    """Download the target observation's visibilities and ASKAPsoft calibration tables from CASDA.
+
+    A ``calibrator_sbid`` may still be supplied by the caller for compatibility, but it is ignored.
+    """
     logger = get_run_logger()
     cfg = NeedleConfig.from_yaml(cfg_path) if cfg_path else NeedleConfig.get_config()
 
@@ -388,12 +469,12 @@ def download_observation(
     target_dir.mkdir(parents=True, exist_ok=True)
     scratch_root.mkdir(parents=True, exist_ok=True)
     log_path = target_dir / "download.log"
-    _append_log(log_path, f"flow started: target SBID {target_sbid}, calibrator SBID {calibrator_sbid}")
+    _append_log(log_path, f"flow started: target SBID {target_sbid}")
     _append_log(log_path, f"work directory: {target_dir}; scratch directory: {scratch_root}")
 
-    logger.info(f"Downloading target SBID {target_sbid} with calibrator SBID {calibrator_sbid}.")
+    logger.info(f"Downloading target SBID {target_sbid}.")
     try:
-        items = stage_downloads(target_sbid, calibrator_sbid, target_dir, scratch_root)
+        items = stage_downloads(target_sbid, target_dir, scratch_root)
     except Exception as exc:
         _append_log(log_path, f"staging FAILED: {type(exc).__name__}: {exc}")
         raise
@@ -412,37 +493,33 @@ def download_observation(
     _append_log(log_path, "all download jobs finished")
 
     target_files = sorted(target_dir.glob(f"SB{target_sbid}_beam*.uvfits"))
-    calibrator_dirs = sorted(path for path in target_dir.glob(f"cal_SB{calibrator_sbid}_beam*.ms") if path.is_dir())
+    calibration_dir = target_dir / CALIBRATION_DIRNAME
 
     expected_beams = list(range(EXPECTED_VISIBILITIES))
     if len(target_files) != EXPECTED_VISIBILITIES:
         message = f"expected {EXPECTED_VISIBILITIES} target visibilities, found {len(target_files)}"
         _append_log(log_path, f"validation warning: {message}")
         logger.warning(f"{message} in {target_dir}")
-    if len(calibrator_dirs) != EXPECTED_VISIBILITIES:
-        message = f"expected {EXPECTED_VISIBILITIES} calibrator visibilities, found {len(calibrator_dirs)}"
-        _append_log(log_path, f"validation warning: {message}")
-        logger.warning(f"{message} in {target_dir}")
     if _installed_beams(target_files) != expected_beams:
         message = f"target beams are not exactly 00-{EXPECTED_VISIBILITIES - 1:02d}"
-        _append_log(log_path, f"validation FAILED: {message}")
-        raise RuntimeError(message)
-    if _installed_beams(calibrator_dirs) != expected_beams:
-        message = f"calibrator beams are not exactly 00-{EXPECTED_VISIBILITIES - 1:02d}"
         _append_log(log_path, f"validation FAILED: {message}")
         raise RuntimeError(message)
     if any(path.stat().st_size == 0 for path in target_files):
         message = "one or more target .uvfits files are empty"
         _append_log(log_path, f"validation FAILED: {message}")
         raise RuntimeError(message)
-    if any(not (path / "table.dat").is_file() for path in calibrator_dirs):
-        message = "one or more calibrator .ms directories are incomplete"
+    if not calibration_dir.is_dir():
+        message = f"calibration tables directory not found at {calibration_dir}"
+        _append_log(log_path, f"validation FAILED: {message}")
+        raise RuntimeError(message)
+    if not any(calibration_dir.rglob("*.tab")):
+        message = f"no ASKAPsoft calibration tables found under {calibration_dir}"
         _append_log(log_path, f"validation FAILED: {message}")
         raise RuntimeError(message)
 
     _append_log(
         log_path,
-        f"validation OK: {len(target_files)} target visibilities, {len(calibrator_dirs)} calibrator visibilities",
+        f"validation OK: {len(target_files)} target visibilities, {CALIBRATION_DIRNAME} present",
     )
     try:
         cluster_cfg = ClusterConfig.get_cluster_config()
@@ -453,13 +530,12 @@ def download_observation(
 
     _append_log(log_path, "flow completed successfully")
     logger.info(
-        f"Installed {len(target_files)} target visibilities and {len(calibrator_dirs)} calibrator visibilities in "
+        f"Installed {len(target_files)} target visibilities and {CALIBRATION_DIRNAME} calibration tables in "
         f"{target_dir}."
     )
     return {
         "target_dir": str(target_dir),
         "target_sbid": int(target_sbid),
-        "calibrator_sbid": int(calibrator_sbid),
         "target_count": len(target_files),
-        "calibrator_count": len(calibrator_dirs),
+        "calibration_dir": str(calibration_dir),
     }
