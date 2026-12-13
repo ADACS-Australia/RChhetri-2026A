@@ -20,19 +20,19 @@ export PREFECT_LOGGING_LOGGERS_NEEDLE_LEVEL="INFO"
 export PREFECT_RESULTS_PERSIST_BY_DEFAULT="true"
 # IMPORTANT - must be set to the relevant host api endpoint
 export PREFECT_API_URL=https://prefect.ips-askap.cloud.edu.au/api
-# If the Prefect server has auth enabled, set the string
+# Set the prefect server's authentication strinng
 export PREFECT_API_AUTH_STRING="admin:password"
 # Path to the needle config file (development example)
-export NEEDLE_CONFIG="$HOME/software/configs/needle.dev.yaml"
+export NEEDLE_CONFIG="$HOME/software/configs/needle.yaml"
 # Path to the needle cluster config file (development example)
-export NEEDLE_CLUSTER_CONFIG="$HOME/software/configs/needle_cluster.dev.yaml"
+export NEEDLE_CLUSTER_CONFIG="$HOME/software/configs/needle_cluster.yaml"
 ```
 
 Production uses the same variables with the production config paths:
 
 ```bash
-export NEEDLE_CONFIG="/fred/oz513/software/configs/needle.prod.yaml"
-export NEEDLE_CLUSTER_CONFIG="/fred/oz513/software/configs/needle_cluster.prod.yaml"
+export NEEDLE_CONFIG="/fred/oz513/software/configs/needle.yaml"
+export NEEDLE_CLUSTER_CONFIG="/fred/oz513/software/configs/needle_cluster.yaml"
 ```
 
 It is good practice to `chmod 600` these files to prevent prying eyes.

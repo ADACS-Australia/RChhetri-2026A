@@ -2,7 +2,7 @@
 
 The Needle pipeline is a sequence of processing stages. Each stage can be configured by passing the appropriate configuration object to the pipeline via [NeedleConfig][needle.config.pipeline.NeedleConfig].
 
-The pipeline is parallelised using Prefect and a Dask task runner. This page describes the stages in execution order and how they map to configuration.
+The pipeline is parallelised using Prefect and a Dask as a distributed task runner. This page describes the stages roughly in execution order and how they map to configuration.
 
 ### CASA Data Update
 
