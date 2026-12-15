@@ -38,6 +38,7 @@ def test_ms_diagnostics_output_paths(mock_validate, mock_ms):
     diag = MSDiagnostics(ms=mock_ms, output_dir=mock_ms.parent)
     assert diag.amp_phase_vs_time_plot == mock_ms.parent / "test_amp_phase_vs_time.pdf"
     assert diag.amp_phase_vs_channel_plot == mock_ms.parent / "test_amp_phase_vs_channel.pdf"
+    assert diag.waterfall_plot == mock_ms.parent / "test_waterfall.png"
     assert diag.flag_summary_data == mock_ms.parent / "test_flag_summary.json"
 
 
@@ -178,6 +179,25 @@ def test_antenna_amp_stats_skips_antenna_with_no_data(mock_validate, mock_open_t
 
     assert "ant0" in stats
     assert "ant1" not in stats
+
+
+@patch("needle.modules.diagnostics.open_table")
+@patch("needle.modules.diagnostics.validate_path_ms")
+def test_waterfall_creates_png(mock_validate, mock_open_table, mock_ms):
+    mock_tb = mock_open_table.return_value.__enter__.return_value
+    mock_subtb = mock_tb.query.return_value
+
+    data = np.array([[[1.0 + 0j, 3.0 + 0j], [2.0 + 0j, 4.0 + 0j]]])  # (1, 2, 2)
+    flags = np.zeros_like(data, dtype=bool)
+    times = np.array([0.0, 60.0])
+    mock_subtb.getcol.side_effect = [data, flags, times]
+    mock_tb.getcell.return_value = np.array([1.0e9, 1.1e9])
+
+    diag = MSDiagnostics(ms=mock_ms, output_dir=mock_ms.parent)
+    diag.waterfall()
+
+    assert diag.waterfall_plot.exists()
+    assert diag._output.waterfall_plot == diag.waterfall_plot
 
 
 @pytest.fixture

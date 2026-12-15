@@ -31,6 +31,7 @@ class MSDiagnosticsOutput(BaseModel):
     antenna_amp_stats_data: Path | None = None
     amp_phase_vs_time_plot: Path | None = None
     amp_phase_vs_channel_plot: Path | None = None
+    waterfall_plot: Path | None = None
     antenna_positions_plot: Path | None = None
     flag_summary_plot: Path | None = None
     flag_summary_data: Path | None = None
@@ -92,6 +93,10 @@ class MSDiagnostics(BaseModel):
     @property
     def amp_phase_vs_channel_plot(self) -> Path:
         return self.output_dir / f"{self.ms.stem}_amp_phase_vs_channel.pdf"
+
+    @property
+    def waterfall_plot(self) -> Path:
+        return self.output_dir / f"{self.ms.stem}_waterfall.png"
 
     @property
     def antenna_positions_plot(self) -> Path:
@@ -258,6 +263,56 @@ class MSDiagnostics(BaseModel):
         logger.info(f"Saved plot: {self.amp_phase_vs_channel_plot}")
         self._output.amp_phase_vs_channel_plot = self.amp_phase_vs_channel_plot
 
+    def waterfall(self, corr=0):
+        """Plot flux density over time (x-axis) and frequency (y-axis) as a waterfall plot.
+
+        Values are the mean visibility amplitude across baselines for each time and channel.
+
+        :param corr: Correlation index (0 = RR or XX)
+        """
+        logger.debug("Diagnostics: waterfall")
+        with open_table(self.ms) as tb:
+            subtb = tb.query(self.tb_query)
+            data = subtb.getcol("DATA")  # (ncorr, nchan, nrow)
+            flags = subtb.getcol("FLAG")
+            times = subtb.getcol("TIME")  # (nrow,)
+            subtb.close()
+
+        with open_table(self.ms / "SPECTRAL_WINDOW") as tb:
+            freqs_hz = np.asarray(tb.getcell("CHAN_FREQ", self.spw)).ravel()
+
+        amp = np.abs(data[corr].astype(complex))  # (nchan, nrow)
+        amp = np.where(flags[corr], np.nan, amp)
+
+        # Group rows by timestamp and average across baselines per channel
+        order = np.argsort(times, kind="stable")
+        sorted_times = times[order]
+        unique_times, starts = np.unique(sorted_times, return_index=True)
+        amp_sorted = amp[:, order]
+
+        counts = np.add.reduceat((~np.isnan(amp_sorted)).astype(int), starts, axis=1)
+        sums = np.add.reduceat(np.nan_to_num(amp_sorted, nan=0.0), starts, axis=1)
+        waterfall = np.where(counts > 0, sums / np.maximum(counts, 1), np.nan)  # (nchan, ntime)
+
+        t_minutes = (unique_times - unique_times[0]) / 60.0
+        freqs_mhz = freqs_hz / 1e6
+
+        fig, ax = plt.subplots(figsize=(12, 7))
+        mesh = ax.pcolormesh(
+            t_minutes,
+            freqs_mhz,
+            np.ma.masked_invalid(waterfall),
+            shading="nearest",
+            cmap="viridis",
+        )
+        fig.colorbar(mesh, ax=ax, label="Flux density (Jy)")
+        ax.set_xlabel("Time (minutes from start)")
+        ax.set_ylabel("Frequency (MHz)")
+        ax.set_title(f"Waterfall: Flux Density vs Time and Frequency  (spw={self.spw}, corr={corr})")
+
+        _save_fig(fig, self.waterfall_plot)
+        self._output.waterfall_plot = self.waterfall_plot
+
     def antenna_positions(self):
         """Plot antenna positions (ENU) with names labelled."""
         logger.debug("Diagnostics: antenna_positions")
@@ -422,6 +477,7 @@ class MSDiagnostics(BaseModel):
         self.flag_summary()
         self.amp_phase_vs_time()
         self.amp_phase_vs_channel()
+        self.waterfall()
         self.antenna_amp_stats()
 
 
