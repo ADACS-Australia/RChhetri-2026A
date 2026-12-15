@@ -6,7 +6,7 @@ from functools import cached_property
 import json
 import logging
 from pathlib import Path
-from typing import Literal, Optional
+from typing import Optional
 
 import click
 import numpy as np
@@ -14,6 +14,7 @@ import matplotlib
 
 matplotlib.use("Agg")  # non-interactive backend, safe for scripting
 import matplotlib.pyplot as plt
+from matplotlib.backends.backend_pdf import PdfPages
 from pydantic import BaseModel, field_validator
 
 from needle.config.calibrate import CalibrationSolution
@@ -86,11 +87,11 @@ class MSDiagnostics(BaseModel):
 
     @property
     def amp_phase_vs_time_plot(self) -> Path:
-        return self.output_dir / f"{self.ms.stem}_amp_phase_vs_time.png"
+        return self.output_dir / f"{self.ms.stem}_amp_phase_vs_time.pdf"
 
     @property
     def amp_phase_vs_channel_plot(self) -> Path:
-        return self.output_dir / f"{self.ms.stem}_amp_phase_vs_channel.png"
+        return self.output_dir / f"{self.ms.stem}_amp_phase_vs_channel.pdf"
 
     @property
     def antenna_positions_plot(self) -> Path:
@@ -141,24 +142,11 @@ class MSDiagnostics(BaseModel):
         n = len(self._antenna_names)
         return [cmap(i / (n - 1)) for i in range(n)]
 
-    def _antenna_legend_handles(self, style: Literal["line", "scatter"] = "line") -> list:
-        if style == "scatter":
-            return [
-                plt.Line2D(
-                    [0], [0], marker="o", color="w", markerfacecolor=self._antenna_colors[i], markersize=5, label=n
-                )
-                for i, n in enumerate(self._antenna_names)
-            ]
-        return [
-            plt.Line2D([0], [0], color=self._antenna_colors[i], lw=2, label=n)
-            for i, n in enumerate(self._antenna_names)
-        ]
-
     def to_output(self) -> MSDiagnosticsOutput:
         return self._output
 
     def amp_phase_vs_time(self, corr=0, avg_channels=True):
-        """Plot amplitude and phase vs. time, coloured per antenna.
+        """Plot amplitude and phase vs. time, four antennas per page in a PDF.
 
         :param corr: Correlation index (0 = RR or XX)
         :param avg_channels: Average across channels before plotting
@@ -188,29 +176,38 @@ class MSDiagnostics(BaseModel):
         t0 = np.nanmin(times)
         t_minutes = (times - t0) / 60.0
 
-        fig, axes = _amp_phase_fig(
-            xlabel="Time (minutes from start)",
-            title_amp=f"Amplitude vs Time  (spw={self.spw}, corr={corr})",
-            title_phase=f"Phase vs Time  (spw={self.spw}, corr={corr})",
-        )
-        axes[1].set_xlim(t_minutes.min(), t_minutes.max())
-
+        antenna_plots = []
         for i, name in enumerate(self._antenna_names):
             mask = ant1 == self._active_antenna_indices[i]  # use actual MS antenna index
             if not np.any(mask):
                 continue
-            axes[0].scatter(t_minutes[mask], amp[mask], s=2, color=self._antenna_colors[i], label=name, alpha=0.7)
-            axes[1].scatter(t_minutes[mask], phase[mask], s=2, color=self._antenna_colors[i], alpha=0.7)
+            antenna_plots.append(
+                {
+                    "name": name,
+                    "x": t_minutes[mask],
+                    "amp": amp[mask],
+                    "phase": phase[mask],
+                    "color": self._antenna_colors[i],
+                }
+            )
 
-        fig.legend(
-            handles=self._antenna_legend_handles("scatter"), loc="center right", fontsize=7, bbox_to_anchor=(1.08, 0.5)
-        )
+        with PdfPages(self.amp_phase_vs_time_plot) as pdf:
+            for start in range(0, len(antenna_plots), 4):
+                fig = _amp_phase_page(
+                    antenna_plots[start : start + 4],
+                    xlabel="Time (minutes from start)",
+                    quantity="Time",
+                    title_suffix=f"(spw={self.spw}, corr={corr})",
+                    xlim=(t_minutes.min(), t_minutes.max()),
+                    style="scatter",
+                )
+                _save_pdf_page(fig, pdf)
 
-        _save_fig(fig, self.amp_phase_vs_time_plot)
+        logger.info(f"Saved plot: {self.amp_phase_vs_time_plot}")
         self._output.amp_phase_vs_time_plot = self.amp_phase_vs_time_plot
 
     def amp_phase_vs_channel(self, corr=0, avg_time=True):
-        """Plot amplitude and phase vs. channel, coloured per antenna."""
+        """Plot amplitude and phase vs. channel, four antennas per page in a PDF."""
         logger.debug("Diagnostics: amp_phase_vs_channel")
         with open_table(self.ms) as tb:
             subtb = tb.query(self.tb_query)
@@ -225,13 +222,8 @@ class MSDiagnostics(BaseModel):
         nchan = d.shape[0]
 
         channels = np.arange(nchan)
-        fig, axes = _amp_phase_fig(
-            xlabel="Channel",
-            title_amp=f"Amplitude vs Channel  (spw={self.spw}, corr={corr})",
-            title_phase=f"Phase vs Channel  (spw={self.spw}, corr={corr})",
-        )
-        axes[1].set_xlim(channels.min(), channels.max())
 
+        antenna_plots = []
         for i, name in enumerate(self._antenna_names):
             mask = ant1 == self._active_antenna_indices[i]  # use actual MS antenna index
             if not np.any(mask):
@@ -241,15 +233,29 @@ class MSDiagnostics(BaseModel):
                 d_ant = np.nanmean(d_ant, axis=1)  # (nchan,)
             else:
                 d_ant = d_ant[:, 0]
+            antenna_plots.append(
+                {
+                    "name": name,
+                    "x": channels,
+                    "amp": np.abs(d_ant),
+                    "phase": np.angle(d_ant, deg=True),
+                    "color": self._antenna_colors[i],
+                }
+            )
 
-            axes[0].plot(channels, np.abs(d_ant), color=self._antenna_colors[i], lw=0.8, label=name, alpha=0.8)
-            axes[1].plot(channels, np.angle(d_ant, deg=True), color=self._antenna_colors[i], lw=0.8, alpha=0.8)
+        with PdfPages(self.amp_phase_vs_channel_plot) as pdf:
+            for start in range(0, len(antenna_plots), 4):
+                fig = _amp_phase_page(
+                    antenna_plots[start : start + 4],
+                    xlabel="Channel",
+                    quantity="Channel",
+                    title_suffix=f"(spw={self.spw}, corr={corr})",
+                    xlim=(channels.min(), channels.max()),
+                    style="line",
+                )
+                _save_pdf_page(fig, pdf)
 
-        fig.legend(
-            handles=self._antenna_legend_handles("line"), loc="center right", fontsize=7, bbox_to_anchor=(1.08, 0.5)
-        )
-
-        _save_fig(fig, self.amp_phase_vs_channel_plot)
+        logger.info(f"Saved plot: {self.amp_phase_vs_channel_plot}")
         self._output.amp_phase_vs_channel_plot = self.amp_phase_vs_channel_plot
 
     def antenna_positions(self):
@@ -617,6 +623,37 @@ class CalDiagnosticsContext(NeedleContext):
         return CalDiagnostics(solution=self.solution, output_dir=self.output_dir).expected_output()
 
 
+def _amp_phase_page(
+    antennas: list[dict],
+    xlabel: str,
+    quantity: str,
+    title_suffix: str,
+    xlim: tuple[float, float],
+    style: str,
+) -> plt.Figure:
+    """Create a page of amplitude/phase subplots for up to four antennas (max eight plots)."""
+    nrows = len(antennas)
+    fig, axes = plt.subplots(nrows, 2, figsize=(14, 4.5 * nrows), sharex="col", squeeze=False)
+
+    for row, ant in enumerate(antennas):
+        amp_ax, phase_ax = axes[row]
+        for ax, values, kind in ((amp_ax, ant["amp"], "Amplitude"), (phase_ax, ant["phase"], "Phase")):
+            if style == "scatter":
+                ax.scatter(ant["x"], values, s=2, color=ant["color"], alpha=0.7)
+            else:
+                ax.plot(ant["x"], values, color=ant["color"], lw=0.8, alpha=0.8)
+            ax.set_title(f"{ant['name']}: {kind} vs {quantity}  {title_suffix}")
+            ax.grid(True, alpha=0.3)
+            ax.set_xlim(*xlim)
+        amp_ax.set_ylabel("Amplitude")
+        phase_ax.set_ylabel("Phase (deg)")
+        phase_ax.set_ylim(-185, 185)
+
+    axes[-1, 0].set_xlabel(xlabel)
+    axes[-1, 1].set_xlabel(xlabel)
+    return fig
+
+
 def _amp_phase_fig(xlabel: str, title_amp: str, title_phase: str) -> tuple[plt.Figure, np.ndarray]:
     fig, axes = plt.subplots(2, 1, figsize=(12, 7), sharex=True)
     axes[0].set_ylabel("Amplitude")
@@ -634,6 +671,12 @@ def _save_fig(fig: plt.Figure, path: Path):
     plt.tight_layout()
     fig.savefig(path, dpi=150, bbox_inches="tight")
     logger.info(f"Saved plot: {path}")
+    plt.close(fig)
+
+
+def _save_pdf_page(fig: plt.Figure, pdf: PdfPages):
+    plt.tight_layout()
+    pdf.savefig(fig, bbox_inches="tight")
     plt.close(fig)
 
 

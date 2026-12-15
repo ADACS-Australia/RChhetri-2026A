@@ -36,7 +36,8 @@ def test_ms_diagnostics_init(mock_validate, mock_ms):
 @patch("needle.modules.diagnostics.validate_path_ms")
 def test_ms_diagnostics_output_paths(mock_validate, mock_ms):
     diag = MSDiagnostics(ms=mock_ms, output_dir=mock_ms.parent)
-    assert diag.amp_phase_vs_time_plot == mock_ms.parent / "test_amp_phase_vs_time.png"
+    assert diag.amp_phase_vs_time_plot == mock_ms.parent / "test_amp_phase_vs_time.pdf"
+    assert diag.amp_phase_vs_channel_plot == mock_ms.parent / "test_amp_phase_vs_channel.pdf"
     assert diag.flag_summary_data == mock_ms.parent / "test_flag_summary.json"
 
 
