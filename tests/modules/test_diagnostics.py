@@ -39,6 +39,8 @@ def test_ms_diagnostics_output_paths(mock_validate, mock_ms):
     assert diag.amp_phase_vs_time_plot == mock_ms.parent / "test_amp_phase_vs_time.pdf"
     assert diag.amp_phase_vs_channel_plot == mock_ms.parent / "test_amp_phase_vs_channel.pdf"
     assert diag.waterfall_plot == mock_ms.parent / "test_waterfall.png"
+    assert diag.expected_output().waterfall_plot == diag.waterfall_plot
+    assert MSDiagnostics(ms=mock_ms, output_dir=mock_ms.parent, include_waterfall=False).expected_output().waterfall_plot is None
     assert diag.flag_summary_data == mock_ms.parent / "test_flag_summary.json"
 
 
@@ -209,6 +211,24 @@ def mock_solution(tmp_path):
     return CalibrationSolution(gcal=gcal, bpcal=bpcal)
 
 
+@patch("needle.modules.diagnostics.open_table")
+def test_bandpass_caltable_creates_per_antenna_pdf(mock_open_table, mock_solution):
+    mock_tb = mock_open_table.return_value.__enter__.return_value
+    gains = np.array([[[1.0 + 0j, 2.0 + 0j], [3.0 + 0j, 4.0 + 0j]]])  # (1, 2, 2)
+    flags = np.zeros_like(gains, dtype=bool)
+    ant_col = np.array([0, 1])
+    mock_tb.getcol.side_effect = [gains, flags, ant_col]
+
+    cd = CalDiagnostics(solution=mock_solution, output_dir=mock_solution.gcal.parent)
+    cd._active_antenna_indices = [0, 1]
+    cd._antenna_names = ["ant0", "ant1"]
+
+    cd.bandpass_caltable()
+
+    assert cd.bandpass_caltable_plot.exists()
+    assert cd._output.bandpass_caltable_plot == cd.bandpass_caltable_plot
+
+
 @patch.object(CalDiagnostics, "run_all_diagnostics")
 def test_cal_diagnostics_context_execute(mock_run_all, mock_solution):
     ctx = CalDiagnosticsContext(solution=mock_solution, output_dir=None)
@@ -230,7 +250,7 @@ def test_cal_diagnostics_init(mock_solution):
 def test_cal_diagnostics_output_paths(mock_solution):
     cd = CalDiagnostics(solution=mock_solution, output_dir=mock_solution.gcal.parent)
     assert cd.gain_caltable_plot == mock_solution.gcal.parent / "test_gain_caltable.png"
-    assert cd.bandpass_caltable_plot == mock_solution.gcal.parent / "test_bandpass_caltable.png"
+    assert cd.bandpass_caltable_plot == mock_solution.gcal.parent / "test_bandpass_caltable.pdf"
 
 
 def test_cal_diagnostics_output_dir_created(tmp_path):

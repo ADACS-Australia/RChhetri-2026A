@@ -115,7 +115,9 @@ def needle_pipeline(
         f_inspect_tgt = inspect_ms_task.map(unmapped(client), f_tgt, unmapped(cfg.flow.log_level))
         f_inspect_cal = inspect_ms_task.map(unmapped(client), f_cal, unmapped(cfg.flow.log_level))
         # Perform diagnostics
-        f_cal_diagnostics = ms_diagnostics_task.map(unmapped(client_hm), f_cal, **defaults)
+        f_cal_diagnostics = ms_diagnostics_task.map(
+            unmapped(client_hm), f_cal, include_waterfall=False, **defaults
+        )
         f_tgt_diagnostics = ms_diagnostics_task.map(unmapped(client_hm), f_tgt, **defaults)
         f_cal_soln_diagnostics = cal_diagnostics_task.map(unmapped(client_hm), f_cal_soln, **defaults)
 

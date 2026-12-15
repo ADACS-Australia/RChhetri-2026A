@@ -56,6 +56,8 @@ class MSDiagnostics(BaseModel):
     "Location to output the diagnostics to"
     spw: int = 0
     "Spectral window index to run diagnostics on"
+    include_waterfall: bool = True
+    "Whether to generate the time/frequency waterfall plot"
     _output: MSDiagnosticsOutput
     "Internally referenced MSDiagnosticsOutput object to store output paths"
     _output_dir: Path
@@ -79,7 +81,10 @@ class MSDiagnostics(BaseModel):
 
     def expected_output(self) -> MSDiagnosticsOutput:
         "The output this would produce, whether or not the files exist yet"
-        return MSDiagnosticsOutput(**{name: getattr(self, name) for name in MSDiagnosticsOutput.model_fields})
+        output = MSDiagnosticsOutput(**{name: getattr(self, name) for name in MSDiagnosticsOutput.model_fields})
+        if not self.include_waterfall:
+            output.waterfall_plot = None
+        return output
 
     @property
     def tb_query(self):
@@ -151,7 +156,7 @@ class MSDiagnostics(BaseModel):
         return self._output
 
     def amp_phase_vs_time(self, corr=0, avg_channels=True):
-        """Plot amplitude and phase vs. time, four antennas per page in a PDF.
+        """Plot amplitude and phase vs. time, eight antennas per page in a PDF.
 
         :param corr: Correlation index (0 = RR or XX)
         :param avg_channels: Average across channels before plotting
@@ -197,14 +202,15 @@ class MSDiagnostics(BaseModel):
             )
 
         with PdfPages(self.amp_phase_vs_time_plot) as pdf:
-            for start in range(0, len(antenna_plots), 4):
+            for start in range(0, len(antenna_plots), ANTENNAS_PER_PDF_PAGE):
                 fig = _amp_phase_page(
-                    antenna_plots[start : start + 4],
+                    antenna_plots[start : start + ANTENNAS_PER_PDF_PAGE],
                     xlabel="Time (minutes from start)",
                     quantity="Time",
                     title_suffix=f"(spw={self.spw}, corr={corr})",
                     xlim=(t_minutes.min(), t_minutes.max()),
-                    style="scatter",
+                    amp_style="scatter",
+                    phase_style="scatter",
                 )
                 _save_pdf_page(fig, pdf)
 
@@ -212,7 +218,7 @@ class MSDiagnostics(BaseModel):
         self._output.amp_phase_vs_time_plot = self.amp_phase_vs_time_plot
 
     def amp_phase_vs_channel(self, corr=0, avg_time=True):
-        """Plot amplitude and phase vs. channel, four antennas per page in a PDF."""
+        """Plot amplitude and phase vs. channel, eight antennas per page in a PDF."""
         logger.debug("Diagnostics: amp_phase_vs_channel")
         with open_table(self.ms) as tb:
             subtb = tb.query(self.tb_query)
@@ -249,14 +255,15 @@ class MSDiagnostics(BaseModel):
             )
 
         with PdfPages(self.amp_phase_vs_channel_plot) as pdf:
-            for start in range(0, len(antenna_plots), 4):
+            for start in range(0, len(antenna_plots), ANTENNAS_PER_PDF_PAGE):
                 fig = _amp_phase_page(
-                    antenna_plots[start : start + 4],
+                    antenna_plots[start : start + ANTENNAS_PER_PDF_PAGE],
                     xlabel="Channel",
                     quantity="Channel",
                     title_suffix=f"(spw={self.spw}, corr={corr})",
                     xlim=(channels.min(), channels.max()),
-                    style="line",
+                    amp_style="line",
+                    phase_style="scatter",
                 )
                 _save_pdf_page(fig, pdf)
 
@@ -477,7 +484,8 @@ class MSDiagnostics(BaseModel):
         self.flag_summary()
         self.amp_phase_vs_time()
         self.amp_phase_vs_channel()
-        self.waterfall()
+        if self.include_waterfall:
+            self.waterfall()
         self.antenna_amp_stats()
 
 
@@ -488,6 +496,8 @@ class MSDiagnosticsContext(NeedleContext):
     "Path to the measurement set to perform diagnostics for"
     output_dir: Path | None = None
     "Location to output the diagnostics to"
+    include_waterfall: bool = True
+    "Whether to generate the time/frequency waterfall plot"
 
     @field_validator("ms")
     @classmethod
@@ -496,13 +506,15 @@ class MSDiagnosticsContext(NeedleContext):
         return ms
 
     def execute(self) -> MSDiagnostics:
-        msd = MSDiagnostics(ms=self.ms, output_dir=self.output_dir)
+        msd = MSDiagnostics(ms=self.ms, output_dir=self.output_dir, include_waterfall=self.include_waterfall)
         msd.run_all_diagnostics()
         return msd
 
     @property
     def output(self) -> MSDiagnosticsOutput:
-        return MSDiagnostics(ms=self.ms, output_dir=self.output_dir).expected_output()
+        return MSDiagnostics(
+            ms=self.ms, output_dir=self.output_dir, include_waterfall=self.include_waterfall
+        ).expected_output()
 
 
 class CalDiagnosticsOutput(BaseModel):
@@ -558,7 +570,7 @@ class CalDiagnostics(BaseModel):
 
     @property
     def bandpass_caltable_plot(self) -> Path:
-        return self.output_dir / f"{self.bpcal.stem}_bandpass_caltable.png"
+        return self.output_dir / f"{self.bpcal.stem}_bandpass_caltable.pdf"
 
     @cached_property
     def _active_antenna_indices(self) -> list[int]:
@@ -624,7 +636,7 @@ class CalDiagnostics(BaseModel):
         self._output.gain_caltable_plot = self.gain_caltable_plot
 
     def bandpass_caltable(self):
-        """Plot bandpass caltable amplitude and phase vs. channel, per antenna."""
+        """Plot bandpass caltable amplitude and phase vs. channel, eight antennas per page in a PDF."""
         logger.debug("Diagnostics: bandpass_caltable")
         with open_table(self.bpcal) as tb:
             gains = tb.getcol("CPARAM")
@@ -634,26 +646,39 @@ class CalDiagnostics(BaseModel):
         nchan = gains.shape[1]
         channels = np.arange(nchan)
 
-        fig, axes = _amp_phase_fig(
-            xlabel="Channel",
-            title_amp="Bandpass Amplitude — pol 0",
-            title_phase="Bandpass Phase — pol 0",
-        )
-        axes[1].set_xlim(channels.min(), channels.max())
-
-        for i, _ in enumerate(self._antenna_names):
+        antenna_plots = []
+        for i, name in enumerate(self._antenna_names):
             mask = ant_col == self._active_antenna_indices[i]
             if not np.any(mask):
                 continue
-            g = gains[0, :, mask].T
-            fl = flags[0, :, mask].T
+            g = gains[0][:, mask]  # (nchan, nrows_for_ant)
+            fl = flags[0][:, mask]
             g = np.where(fl, np.nan + 0j, g)
-            g_mean = np.nanmean(g, axis=1)
+            g_mean = np.nanmean(g, axis=1)  # (nchan,)
+            antenna_plots.append(
+                {
+                    "name": name,
+                    "x": channels,
+                    "amp": np.abs(g_mean),
+                    "phase": np.angle(g_mean, deg=True),
+                    "color": self._antenna_colors[i],
+                }
+            )
 
-            axes[0].plot(channels, np.abs(g_mean), color=self._antenna_colors[i], lw=0.8, alpha=0.8)
-            axes[1].plot(channels, np.angle(g_mean, deg=True), color=self._antenna_colors[i], lw=0.8, alpha=0.8)
+        with PdfPages(self.bandpass_caltable_plot) as pdf:
+            for start in range(0, len(antenna_plots), ANTENNAS_PER_PDF_PAGE):
+                fig = _amp_phase_page(
+                    antenna_plots[start : start + ANTENNAS_PER_PDF_PAGE],
+                    xlabel="Channel",
+                    quantity="Channel",
+                    title_suffix="(pol 0)",
+                    xlim=(channels.min(), channels.max()),
+                    amp_style="line",
+                    phase_style="scatter",
+                )
+                _save_pdf_page(fig, pdf)
 
-        _save_fig(fig, self.bandpass_caltable_plot)
+        logger.info(f"Saved plot: {self.bandpass_caltable_plot}")
         self._output.bandpass_caltable_plot = self.bandpass_caltable_plot
 
     def run_all_diagnostics(self):
@@ -679,34 +704,42 @@ class CalDiagnosticsContext(NeedleContext):
         return CalDiagnostics(solution=self.solution, output_dir=self.output_dir).expected_output()
 
 
+ANTENNAS_PER_PDF_PAGE = 8
+
+
 def _amp_phase_page(
     antennas: list[dict],
     xlabel: str,
     quantity: str,
     title_suffix: str,
     xlim: tuple[float, float],
-    style: str,
+    amp_style: str = "line",
+    phase_style: str = "scatter",
 ) -> plt.Figure:
-    """Create a page of amplitude/phase subplots for up to four antennas (max eight plots)."""
+    """Create a compact page of amplitude/phase subplots for up to eight antennas."""
     nrows = len(antennas)
-    fig, axes = plt.subplots(nrows, 2, figsize=(14, 4.5 * nrows), sharex="col", squeeze=False)
+    fig, axes = plt.subplots(nrows, 2, figsize=(14, 2.2 * nrows), sharex="col", squeeze=False)
 
     for row, ant in enumerate(antennas):
         amp_ax, phase_ax = axes[row]
-        for ax, values, kind in ((amp_ax, ant["amp"], "Amplitude"), (phase_ax, ant["phase"], "Phase")):
+        for ax, values, kind, style in (
+            (amp_ax, ant["amp"], "Amplitude", amp_style),
+            (phase_ax, ant["phase"], "Phase", phase_style),
+        ):
             if style == "scatter":
-                ax.scatter(ant["x"], values, s=2, color=ant["color"], alpha=0.7)
+                ax.scatter(ant["x"], values, s=3, color=ant["color"], alpha=0.8)
             else:
                 ax.plot(ant["x"], values, color=ant["color"], lw=0.8, alpha=0.8)
-            ax.set_title(f"{ant['name']}: {kind} vs {quantity}  {title_suffix}")
+            ax.set_title(f"{ant['name']}: {kind} vs {quantity}  {title_suffix}", fontsize=9)
             ax.grid(True, alpha=0.3)
+            ax.tick_params(labelsize=7)
             ax.set_xlim(*xlim)
-        amp_ax.set_ylabel("Amplitude")
-        phase_ax.set_ylabel("Phase (deg)")
+        amp_ax.set_ylabel("Amplitude", fontsize=8)
+        phase_ax.set_ylabel("Phase (deg)", fontsize=8)
         phase_ax.set_ylim(-185, 185)
 
-    axes[-1, 0].set_xlabel(xlabel)
-    axes[-1, 1].set_xlabel(xlabel)
+    axes[-1, 0].set_xlabel(xlabel, fontsize=8)
+    axes[-1, 1].set_xlabel(xlabel, fontsize=8)
     return fig
 
 
@@ -731,7 +764,7 @@ def _save_fig(fig: plt.Figure, path: Path):
 
 
 def _save_pdf_page(fig: plt.Figure, pdf: PdfPages):
-    plt.tight_layout()
+    plt.tight_layout(pad=0.5)
     pdf.savefig(fig, bbox_inches="tight")
     plt.close(fig)
 
