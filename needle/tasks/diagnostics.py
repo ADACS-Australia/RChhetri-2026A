@@ -24,8 +24,8 @@ DIAGNOSTICS_DIRNAME = "diagnostics"
 FLAG_PCT_THRESH = 90
 
 
-def _flagged_pct(client: Client, ms: Path, logger) -> float:
-    ctx = MSDiagnosticsContext(ms=ms, output_dir=ms.parent / DIAGNOSTICS_DIRNAME)
+def _flagged_pct(client: Client, ms: Path, logger, include_waterfall: bool = True) -> float:
+    ctx = MSDiagnosticsContext(ms=ms, output_dir=ms.parent / DIAGNOSTICS_DIRNAME, include_waterfall=include_waterfall)
     if ctx.output.exists:  # drop the call parens/adjust if exists is a method
         logger.info(f"Found existing diagnostics at {ctx.output.antenna_amp_stats_plot.parent}. Will not recreate.")
         output = ctx.output
@@ -62,7 +62,7 @@ def pre_cal_diagnostics(
 
         for label, ms in to_check:
             logger.info(f"Performing pre-calibration diagnostics for {ms.name}")
-            pct = _flagged_pct(client, ms, logger)
+            pct = _flagged_pct(client, ms, logger, include_waterfall=label != "Calibrator")
             if pct > flag_pct_thresh:
                 raise BeamUnusable(f"{label} is {pct:.1f}% flagged. Beam {beam.beam} is unusable.")
             logger.info(f"Completed pre-calibration diagnostics for {ms.name}")
@@ -72,7 +72,12 @@ def pre_cal_diagnostics(
 
 @task(cache_policy=NO_CACHE, task_run_name="ms_diagnostics")
 def ms_diagnostics_task(
-    client: Client, ms: Path | CalibrationSolution | None, log_level: str = "INFO", overwrite: bool = False, **kwargs
+    client: Client,
+    ms: Path | CalibrationSolution | None,
+    log_level: str = "INFO",
+    overwrite: bool = False,
+    include_waterfall: bool = True,
+    **kwargs,
 ) -> MSDiagnosticsOutput | None:
     """Runs diagnostics on a measurement set"""
     if ms is None:
@@ -84,7 +89,9 @@ def ms_diagnostics_task(
         if isinstance(ms, CalibrationSolution):  # No-op
             return None
 
-        ctx = MSDiagnosticsContext(ms=ms, output_dir=ms.parent / DIAGNOSTICS_DIRNAME)
+        ctx = MSDiagnosticsContext(
+            ms=ms, output_dir=ms.parent / DIAGNOSTICS_DIRNAME, include_waterfall=include_waterfall
+        )
         if ctx.output.exists and not overwrite:
             logger.info(f"Found existing diagnostics at {ctx.output.antenna_amp_stats_plot.parent}. Will not recreate.")
             return ctx.output

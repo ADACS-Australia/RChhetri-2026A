@@ -36,8 +36,43 @@ def test_ms_diagnostics_init(mock_validate, mock_ms):
 @patch("needle.modules.diagnostics.validate_path_ms")
 def test_ms_diagnostics_output_paths(mock_validate, mock_ms):
     diag = MSDiagnostics(ms=mock_ms, output_dir=mock_ms.parent)
-    assert diag.amp_phase_vs_time_plot == mock_ms.parent / "test_amp_phase_vs_time.png"
+    assert diag.amp_phase_vs_time_plot == mock_ms.parent / "test_amp_phase_vs_time.pdf"
+    assert diag.amp_phase_vs_channel_plot == mock_ms.parent / "test_amp_phase_vs_channel.pdf"
+    assert diag.waterfall_plot == mock_ms.parent / "test_waterfall.png"
+    assert diag.expected_output().waterfall_plot == diag.waterfall_plot
+    assert MSDiagnostics(ms=mock_ms, output_dir=mock_ms.parent, include_waterfall=False).expected_output().waterfall_plot is None
     assert diag.flag_summary_data == mock_ms.parent / "test_flag_summary.json"
+
+
+@patch("needle.modules.diagnostics.PdfPages")
+@patch("needle.modules.diagnostics._save_pdf_page")
+@patch("needle.modules.diagnostics._amp_phase_page")
+@patch("needle.modules.diagnostics.open_table")
+@patch("needle.modules.diagnostics.validate_path_ms")
+def test_amp_phase_vs_time_uses_reference_antenna(
+    mock_validate, mock_open_table, mock_amp_phase_page, mock_save_pdf_page, mock_pdf_pages, mock_ms
+):
+    mock_tb = mock_open_table.return_value.__enter__.return_value
+    mock_subtb = mock_tb.query.return_value
+
+    data = np.array([[[2.0 + 0j, 2.0 + 0j, 1.0 + 0j, 1.0 + 0j, 2.0 + 0j, 2.0 + 0j]] * 2])  # (1, 2, 6)
+    flags = np.zeros((1, 2, 6), dtype=bool)
+    flags[0, 0, 2] = True
+    flags[0, 0, 3] = True
+    times = np.array([0.0, 60.0, 0.0, 60.0, 0.0, 60.0])
+    ant1 = np.array([0, 0, 0, 0, 1, 1])
+    ant2 = np.array([1, 1, 2, 2, 2, 2])
+    mock_subtb.getcol.side_effect = [data, flags, times, ant1, ant2]
+
+    diag = MSDiagnostics(ms=mock_ms, output_dir=mock_ms.parent)
+    diag._active_antenna_indices = [0, 1, 2]
+    diag._antenna_names = ["A", "B", "C"]
+
+    diag.amp_phase_vs_time()
+
+    plots = mock_amp_phase_page.call_args_list[0][0][0]
+    # Antenna B (index 1) has the best combination of usable fraction and phase coherence
+    assert {p["name"]: p["baseline"] for p in plots} == {"A": "A–B", "B": "B–A", "C": "C–B"}
 
 
 @patch("needle.modules.diagnostics.open_table")
@@ -179,6 +214,25 @@ def test_antenna_amp_stats_skips_antenna_with_no_data(mock_validate, mock_open_t
     assert "ant1" not in stats
 
 
+@patch("needle.modules.diagnostics.open_table")
+@patch("needle.modules.diagnostics.validate_path_ms")
+def test_waterfall_creates_png(mock_validate, mock_open_table, mock_ms):
+    mock_tb = mock_open_table.return_value.__enter__.return_value
+    mock_subtb = mock_tb.query.return_value
+
+    data = np.array([[[1.0 + 0j, 3.0 + 0j], [2.0 + 0j, 4.0 + 0j]]])  # (1, 2, 2)
+    flags = np.zeros_like(data, dtype=bool)
+    times = np.array([0.0, 60.0])
+    mock_subtb.getcol.side_effect = [data, flags, times]
+    mock_tb.getcell.return_value = np.array([1.0e9, 1.1e9])
+
+    diag = MSDiagnostics(ms=mock_ms, output_dir=mock_ms.parent)
+    diag.waterfall()
+
+    assert diag.waterfall_plot.exists()
+    assert diag._output.waterfall_plot == diag.waterfall_plot
+
+
 @pytest.fixture
 def mock_solution(tmp_path):
     gcal = tmp_path / "test.gcal"
@@ -186,6 +240,24 @@ def mock_solution(tmp_path):
     gcal.mkdir()
     bpcal.mkdir()
     return CalibrationSolution(gcal=gcal, bpcal=bpcal)
+
+
+@patch("needle.modules.diagnostics.open_table")
+def test_bandpass_caltable_creates_per_antenna_pdf(mock_open_table, mock_solution):
+    mock_tb = mock_open_table.return_value.__enter__.return_value
+    gains = np.array([[[1.0 + 0j, 2.0 + 0j], [3.0 + 0j, 4.0 + 0j]]])  # (1, 2, 2)
+    flags = np.zeros_like(gains, dtype=bool)
+    ant_col = np.array([0, 1])
+    mock_tb.getcol.side_effect = [gains, flags, ant_col]
+
+    cd = CalDiagnostics(solution=mock_solution, output_dir=mock_solution.gcal.parent)
+    cd._active_antenna_indices = [0, 1]
+    cd._antenna_names = ["ant0", "ant1"]
+
+    cd.bandpass_caltable()
+
+    assert cd.bandpass_caltable_plot.exists()
+    assert cd._output.bandpass_caltable_plot == cd.bandpass_caltable_plot
 
 
 @patch.object(CalDiagnostics, "run_all_diagnostics")
@@ -209,7 +281,7 @@ def test_cal_diagnostics_init(mock_solution):
 def test_cal_diagnostics_output_paths(mock_solution):
     cd = CalDiagnostics(solution=mock_solution, output_dir=mock_solution.gcal.parent)
     assert cd.gain_caltable_plot == mock_solution.gcal.parent / "test_gain_caltable.png"
-    assert cd.bandpass_caltable_plot == mock_solution.gcal.parent / "test_bandpass_caltable.png"
+    assert cd.bandpass_caltable_plot == mock_solution.gcal.parent / "test_bandpass_caltable.pdf"
 
 
 def test_cal_diagnostics_output_dir_created(tmp_path):
