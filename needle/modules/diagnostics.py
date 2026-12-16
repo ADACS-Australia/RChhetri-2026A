@@ -325,7 +325,7 @@ class MSDiagnostics(BaseModel):
         self._output.amp_phase_vs_time_plot = self.amp_phase_vs_time_plot
 
     def amp_phase_vs_channel(self, corr=0, avg_time=True):
-        """Plot amplitude and phase vs. channel, eight antennas per page in a PDF."""
+        """Plot amplitude and phase vs. frequency, eight antennas per page in a PDF."""
         logger.debug("Diagnostics: amp_phase_vs_channel")
         with open_table(self.ms) as tb:
             subtb = tb.query(self.tb_query)
@@ -334,12 +334,14 @@ class MSDiagnostics(BaseModel):
             ant1 = subtb.getcol("ANTENNA1")
             subtb.close()
 
+        with open_table(self.ms / "SPECTRAL_WINDOW") as tb:
+            freqs_hz = np.asarray(tb.getcell("CHAN_FREQ", self.spw)).ravel()
+        freqs_mhz = freqs_hz / 1e6
+
         d = data[corr].astype(complex)  # (nchan, nrow)
         f = flags[corr]
-        d[f] = np.nan
-        nchan = d.shape[0]
-
-        channels = np.arange(nchan)
+        d = np.where(f, np.nan + 0j, d)
+        abs_d = np.abs(d)
 
         antenna_plots = []
         for i, name in enumerate(self._antenna_names):
@@ -348,15 +350,29 @@ class MSDiagnostics(BaseModel):
                 continue
             d_ant = d[:, mask]  # (nchan, nrows_for_ant)
             if avg_time:
-                d_ant = np.nanmean(d_ant, axis=1)  # (nchan,)
+                # Scalar mean amplitude avoids complex phase cancellation
+                abs_ant = abs_d[:, mask]
+                counts = np.sum(~np.isnan(abs_ant), axis=1)
+                amp_vals = np.where(
+                    counts > 0, np.nansum(abs_ant, axis=1) / np.maximum(counts, 1), np.nan
+                )
+                complex_counts = np.sum(~np.isnan(d_ant), axis=1)
+                d_mean = np.where(
+                    complex_counts > 0,
+                    np.nansum(d_ant, axis=1) / np.maximum(complex_counts, 1),
+                    np.nan + 0j,
+                )
+                phase_vals = np.angle(d_mean, deg=True)
             else:
                 d_ant = d_ant[:, 0]
+                amp_vals = np.abs(d_ant)
+                phase_vals = np.angle(d_ant, deg=True)
             antenna_plots.append(
                 {
                     "name": name,
-                    "x": channels,
-                    "amp": np.abs(d_ant),
-                    "phase": np.angle(d_ant, deg=True),
+                    "x": freqs_mhz,
+                    "amp": amp_vals,
+                    "phase": phase_vals,
                     "color": self._antenna_colors[i],
                 }
             )
@@ -365,10 +381,10 @@ class MSDiagnostics(BaseModel):
             for start in range(0, len(antenna_plots), ANTENNAS_PER_PDF_PAGE):
                 fig = _amp_phase_page(
                     antenna_plots[start : start + ANTENNAS_PER_PDF_PAGE],
-                    xlabel="Channel",
-                    quantity="Channel",
+                    xlabel="Frequency (MHz)",
+                    quantity="Frequency",
                     title_suffix=f"(spw={self.spw}, corr={corr})",
-                    xlim=(channels.min(), channels.max()),
+                    xlim=(freqs_mhz.min(), freqs_mhz.max()),
                     amp_style="line",
                     phase_style="scatter",
                 )
