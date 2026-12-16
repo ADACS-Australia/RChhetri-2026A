@@ -168,6 +168,7 @@ class MSDiagnostics(BaseModel):
             flags = subtb.getcol("FLAG")  # (ncorr, nchan, nrow)
             times = subtb.getcol("TIME")  # (nrow,)
             ant1 = subtb.getcol("ANTENNA1")  # (nrow,)
+            ant2 = subtb.getcol("ANTENNA2")  # (nrow,)
             subtb.close()
 
         # Apply flags to selected correlation
@@ -188,9 +189,12 @@ class MSDiagnostics(BaseModel):
 
         antenna_plots = []
         for i, name in enumerate(self._antenna_names):
-            mask = ant1 == self._active_antenna_indices[i]  # use actual MS antenna index
-            if not np.any(mask):
+            ant_mask = ant1 == self._active_antenna_indices[i]  # use actual MS antenna index
+            if not np.any(ant_mask):
                 continue
+            # Plot a single baseline per antenna to avoid overlaying phases from all baselines
+            baseline_ant2 = ant2[ant_mask][0]
+            mask = ant_mask & (ant2 == baseline_ant2)
             antenna_plots.append(
                 {
                     "name": name,
