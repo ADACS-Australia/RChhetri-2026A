@@ -44,6 +44,35 @@ def test_ms_diagnostics_output_paths(mock_validate, mock_ms):
     assert diag.flag_summary_data == mock_ms.parent / "test_flag_summary.json"
 
 
+@patch("needle.modules.diagnostics.PdfPages")
+@patch("needle.modules.diagnostics._save_pdf_page")
+@patch("needle.modules.diagnostics._amp_phase_page")
+@patch("needle.modules.diagnostics.open_table")
+@patch("needle.modules.diagnostics.validate_path_ms")
+def test_amp_phase_vs_time_uses_reference_antenna(
+    mock_validate, mock_open_table, mock_amp_phase_page, mock_save_pdf_page, mock_pdf_pages, mock_ms
+):
+    mock_tb = mock_open_table.return_value.__enter__.return_value
+    mock_subtb = mock_tb.query.return_value
+
+    data = np.array([[[1.0 + 0j, 2.0 + 0j, 3.0 + 0j], [1.0 + 0j, 2.0 + 0j, 3.0 + 0j]]])  # (1, 2, 3)
+    flags = np.array([[[False, True, False], [False, False, False]]])
+    times = np.array([0.0, 60.0, 60.0])
+    ant1 = np.array([0, 0, 1])
+    ant2 = np.array([1, 2, 2])
+    mock_subtb.getcol.side_effect = [data, flags, times, ant1, ant2]
+
+    diag = MSDiagnostics(ms=mock_ms, output_dir=mock_ms.parent)
+    diag._active_antenna_indices = [0, 1, 2]
+    diag._antenna_names = ["A", "B", "C"]
+
+    diag.amp_phase_vs_time()
+
+    plots = mock_amp_phase_page.call_args_list[0][0][0]
+    # Antenna B (index 1) has the lowest flag fraction, so it is chosen as reference
+    assert {p["name"]: p["baseline"] for p in plots} == {"A": "A–B", "B": "B–A", "C": "C–B"}
+
+
 @patch("needle.modules.diagnostics.open_table")
 @patch("needle.modules.diagnostics.validate_path_ms")
 def test_active_antenna_indices(mock_validate, mock_open_table, mock_ms):

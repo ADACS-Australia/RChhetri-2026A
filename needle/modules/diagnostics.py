@@ -181,33 +181,71 @@ class MSDiagnostics(BaseModel):
         else:
             d = d[d.shape[0] // 2]  # centre channel
 
-        amp = np.abs(d)
-        phase = np.angle(d, deg=True)
-
         t0 = np.nanmin(times)
         t_minutes = (times - t0) / 60.0
 
-        antenna_plots = []
-        for i, name in enumerate(self._antenna_names):
-            ant_mask = ant1 == self._active_antenna_indices[i]  # use actual MS antenna index
-            if not np.any(ant_mask):
+        # Choose a reference antenna: the active antenna with the lowest flag fraction,
+        # breaking ties by the best time coverage.
+        flags_corr = flags[corr]
+        n_unique_times = max(len(np.unique(times)), 1)
+        ranked_antennas = []
+        for idx in self._active_antenna_indices:
+            row_mask = (ant1 == idx) | (ant2 == idx)
+            if not np.any(row_mask):
                 continue
-            # Plot a single cross-correlation baseline per antenna to avoid overlaying phases from all baselines.
-            # Skip autocorrelations (ant1 == ant2), which are real-valued and have phase 0/180.
-            ant_idx = self._active_antenna_indices[i]
-            cross_mask = ant_mask & (ant2 != ant_idx)
-            if not np.any(cross_mask):
-                cross_mask = ant_mask
-            baseline_ant2 = int(ant2[cross_mask][0])
-            mask = ant_mask & (ant2 == baseline_ant2)
-            ant2_name = self._antenna_names[self._active_antenna_indices.index(baseline_ant2)]
+            ant_flags = flags_corr[:, row_mask]
+            if ant_flags.size == 0:
+                continue
+            usable = 1.0 - float(np.mean(ant_flags))
+            has_unflagged_row = np.any(~ant_flags, axis=0)
+            coverage = len(np.unique(times[row_mask][has_unflagged_row])) / n_unique_times
+            ranked_antennas.append((usable, coverage, idx))
+        ranked_antennas.sort(key=lambda item: (-item[0], -item[1], item[2]))
+
+        names_by_idx = dict(zip(self._active_antenna_indices, self._antenna_names))
+        ref_idx = ranked_antennas[0][2] if ranked_antennas else self._active_antenna_indices[0]
+        partner_for_ref = ranked_antennas[1][2] if len(ranked_antennas) > 1 else ref_idx
+        logger.info(f"Using reference antenna: {names_by_idx.get(ref_idx, ref_idx)}")
+
+        def _pair_mask(ant_a: int, ant_b: int):
+            direct = (ant1 == ant_a) & (ant2 == ant_b)
+            if np.any(direct):
+                return direct, 1
+            reverse = (ant1 == ant_b) & (ant2 == ant_a)
+            if np.any(reverse):
+                return reverse, -1
+            return None, 0
+
+        antenna_plots = []
+        for i, (ant_idx, name) in enumerate(zip(self._active_antenna_indices, self._antenna_names)):
+            partner = ref_idx if ant_idx != ref_idx else partner_for_ref
+            mask, sign = _pair_mask(ant_idx, partner)
+
+            # Fall back to the first available baseline if this pair is absent
+            if mask is None:
+                ant_mask = (ant1 == ant_idx) | (ant2 == ant_idx)
+                other = np.where(ant1 == ant_idx, ant2, ant1)
+                cross_mask = ant_mask & (other != ant_idx)
+                if not np.any(cross_mask):
+                    cross_mask = ant_mask
+                if not np.any(cross_mask):
+                    continue
+                partner = int(other[cross_mask][0])
+                mask, sign = _pair_mask(ant_idx, partner)
+                if mask is None:
+                    continue
+
+            vals = d[mask]
+            if sign < 0:
+                vals = np.conj(vals)
+            partner_name = names_by_idx.get(partner, str(partner))
             antenna_plots.append(
                 {
                     "name": name,
-                    "baseline": f"{name}–{ant2_name}",
+                    "baseline": f"{name}–{partner_name}",
                     "x": t_minutes[mask],
-                    "amp": amp[mask],
-                    "phase": phase[mask],
+                    "amp": np.abs(vals),
+                    "phase": np.angle(vals, deg=True),
                     "color": self._antenna_colors[i],
                 }
             )
