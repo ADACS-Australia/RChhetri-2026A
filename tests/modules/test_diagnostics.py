@@ -55,7 +55,7 @@ def test_amp_phase_vs_time_uses_reference_antenna(
     mock_tb = mock_open_table.return_value.__enter__.return_value
     mock_subtb = mock_tb.query.return_value
 
-    data = np.array([[[1.0 + 0j, 2.0 + 0j, 3.0 + 0j], [1.0 + 0j, 2.0 + 0j, 3.0 + 0j]]])  # (1, 2, 3)
+    data = np.array([[[2.0 + 0j, 1.0 + 0j, 2.0 + 0j], [2.0 + 0j, 1.0 + 0j, 2.0 + 0j]]])  # (1, 2, 3)
     flags = np.array([[[False, True, False], [False, False, False]]])
     times = np.array([0.0, 60.0, 60.0])
     ant1 = np.array([0, 0, 1])
@@ -69,7 +69,7 @@ def test_amp_phase_vs_time_uses_reference_antenna(
     diag.amp_phase_vs_time()
 
     plots = mock_amp_phase_page.call_args_list[0][0][0]
-    # Antenna B (index 1) has the lowest flag fraction, so it is chosen as reference
+    # Antenna B (index 1) has the best combination of usable fraction and SNR proxy
     assert {p["name"]: p["baseline"] for p in plots} == {"A": "A–B", "B": "B–A", "C": "C–B"}
 
 

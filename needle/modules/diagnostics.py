@@ -189,9 +189,10 @@ class MSDiagnostics(BaseModel):
         t0 = np.nanmin(times)
         t_minutes = (times - t0) / 60.0
 
-        # Choose a reference antenna: the active antenna with the lowest flag fraction,
-        # breaking ties by the best time coverage.
+        # Choose a reference antenna: prefer high usable data fraction and high SNR
+        # (median unflagged amplitude as an SNR proxy), breaking ties by time coverage.
         flags_corr = flags[corr]
+        abs_data = np.abs(data[corr].astype(complex))
         n_unique_times = max(len(np.unique(times)), 1)
         ranked_antennas = []
         for idx in self._active_antenna_indices:
@@ -204,12 +205,14 @@ class MSDiagnostics(BaseModel):
             usable = 1.0 - float(np.mean(ant_flags))
             has_unflagged_row = np.any(~ant_flags, axis=0)
             coverage = len(np.unique(times[row_mask][has_unflagged_row])) / n_unique_times
-            ranked_antennas.append((usable, coverage, idx))
-        ranked_antennas.sort(key=lambda item: (-item[0], -item[1], item[2]))
+            unflagged_amps = abs_data[:, row_mask][~ant_flags]
+            snr = float(np.median(unflagged_amps)) if unflagged_amps.size else 0.0
+            ranked_antennas.append((usable, coverage, snr, idx))
+        ranked_antennas.sort(key=lambda item: (-(item[0] * item[2]), -item[1], item[3]))
 
         names_by_idx = dict(zip(self._active_antenna_indices, self._antenna_names))
-        ref_idx = ranked_antennas[0][2] if ranked_antennas else self._active_antenna_indices[0]
-        partner_for_ref = ranked_antennas[1][2] if len(ranked_antennas) > 1 else ref_idx
+        ref_idx = ranked_antennas[0][3] if ranked_antennas else self._active_antenna_indices[0]
+        partner_for_ref = ranked_antennas[1][3] if len(ranked_antennas) > 1 else ref_idx
         logger.info(f"Using reference antenna: {names_by_idx.get(ref_idx, ref_idx)}")
 
         def _pair_mask(ant_a: int, ant_b: int):
