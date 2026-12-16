@@ -192,12 +192,19 @@ class MSDiagnostics(BaseModel):
             ant_mask = ant1 == self._active_antenna_indices[i]  # use actual MS antenna index
             if not np.any(ant_mask):
                 continue
-            # Plot a single baseline per antenna to avoid overlaying phases from all baselines
-            baseline_ant2 = ant2[ant_mask][0]
+            # Plot a single cross-correlation baseline per antenna to avoid overlaying phases from all baselines.
+            # Skip autocorrelations (ant1 == ant2), which are real-valued and have phase 0/180.
+            ant_idx = self._active_antenna_indices[i]
+            cross_mask = ant_mask & (ant2 != ant_idx)
+            if not np.any(cross_mask):
+                cross_mask = ant_mask
+            baseline_ant2 = int(ant2[cross_mask][0])
             mask = ant_mask & (ant2 == baseline_ant2)
+            ant2_name = self._antenna_names[self._active_antenna_indices.index(baseline_ant2)]
             antenna_plots.append(
                 {
                     "name": name,
+                    "baseline": f"{name}–{ant2_name}",
                     "x": t_minutes[mask],
                     "amp": amp[mask],
                     "phase": phase[mask],
@@ -734,7 +741,8 @@ def _amp_phase_page(
                 ax.scatter(ant["x"], values, s=3, color=ant["color"], alpha=0.8)
             else:
                 ax.plot(ant["x"], values, color=ant["color"], lw=0.8, alpha=0.8)
-            ax.set_title(f"{ant['name']}: {kind} vs {quantity}  {title_suffix}", fontsize=9)
+            baseline = f" (baseline {ant['baseline']})" if ant.get("baseline") else ""
+            ax.set_title(f"{ant['name']}{baseline}: {kind} vs {quantity}  {title_suffix}", fontsize=9)
             ax.grid(True, alpha=0.3)
             ax.tick_params(labelsize=7)
             ax.set_xlim(*xlim)
