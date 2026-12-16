@@ -159,7 +159,7 @@ class MSDiagnostics(BaseModel):
         """Plot amplitude and phase vs. time, eight antennas per page in a PDF.
 
         :param corr: Correlation index (0 = RR or XX)
-        :param avg_channels: Average across channels before plotting
+        :param avg_channels: Average amplitude across channels (phase uses the centre channel)
         """
         logger.debug("Diagnostics: amp_phase_vs_time")
         with open_table(self.ms) as tb:
@@ -176,10 +176,15 @@ class MSDiagnostics(BaseModel):
         f = flags[corr]  # (nchan, nrow)
         d = np.where(f, np.nan + 0j, d)
 
+        d_center = d[d.shape[0] // 2]  # centre channel, used for phase
         if avg_channels:
-            d = np.nanmean(d, axis=0)  # (nrow,)
+            # Scalar (non-coherent) mean of amplitudes avoids channel phase cancellation
+            abs_d = np.abs(d)
+            counts = np.sum(~np.isnan(abs_d), axis=0)
+            amp = np.where(counts > 0, np.nansum(abs_d, axis=0) / np.maximum(counts, 1), np.nan)
         else:
-            d = d[d.shape[0] // 2]  # centre channel
+            amp = np.abs(d_center)
+        phase = np.angle(d_center, deg=True)
 
         t0 = np.nanmin(times)
         t_minutes = (times - t0) / 60.0
@@ -235,17 +240,18 @@ class MSDiagnostics(BaseModel):
                 if mask is None:
                     continue
 
-            vals = d[mask]
+            amp_vals = amp[mask]
+            phase_vals = phase[mask]
             if sign < 0:
-                vals = np.conj(vals)
+                phase_vals = -phase_vals
             partner_name = names_by_idx.get(partner, str(partner))
             antenna_plots.append(
                 {
                     "name": name,
                     "baseline": f"{name}–{partner_name}",
                     "x": t_minutes[mask],
-                    "amp": np.abs(vals),
-                    "phase": np.angle(vals, deg=True),
+                    "amp": amp_vals,
+                    "phase": phase_vals,
                     "color": self._antenna_colors[i],
                 }
             )
