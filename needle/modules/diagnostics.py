@@ -203,31 +203,7 @@ class MSDiagnostics(BaseModel):
         t0 = np.nanmin(times)
         t_minutes = (times - t0) / 60.0
 
-        # Choose a reference antenna: prefer high usable data fraction and high SNR
-        # (median unflagged amplitude as an SNR proxy), breaking ties by time coverage.
         flags_corr = flags[corr]
-        abs_data = np.abs(data[corr].astype(complex))
-        n_unique_times = max(len(np.unique(times)), 1)
-        ranked_antennas = []
-        for idx in self._active_antenna_indices:
-            row_mask = (ant1 == idx) | (ant2 == idx)
-            if not np.any(row_mask):
-                continue
-            ant_flags = flags_corr[:, row_mask]
-            if ant_flags.size == 0:
-                continue
-            usable = 1.0 - float(np.mean(ant_flags))
-            has_unflagged_row = np.any(~ant_flags, axis=0)
-            coverage = len(np.unique(times[row_mask][has_unflagged_row])) / n_unique_times
-            unflagged_amps = abs_data[:, row_mask][~ant_flags]
-            snr = float(np.median(unflagged_amps)) if unflagged_amps.size else 0.0
-            ranked_antennas.append((usable, coverage, snr, idx))
-        ranked_antennas.sort(key=lambda item: (-(item[0] * item[2]), -item[1], item[3]))
-
-        names_by_idx = dict(zip(self._active_antenna_indices, self._antenna_names))
-        ref_idx = ranked_antennas[0][3] if ranked_antennas else self._active_antenna_indices[0]
-        partner_for_ref = ranked_antennas[1][3] if len(ranked_antennas) > 1 else ref_idx
-        logger.info(f"Using reference antenna: {names_by_idx.get(ref_idx, ref_idx)}")
 
         def _pair_mask(ant_a: int, ant_b: int):
             direct = (ant1 == ant_a) & (ant2 == ant_b)
@@ -237,6 +213,65 @@ class MSDiagnostics(BaseModel):
             if np.any(reverse):
                 return reverse, -1
             return None, 0
+
+        def _pair_usable(mask) -> float:
+            return 1.0 - float(np.mean(flags_corr[:, mask]))
+
+        def _phase_coherence(mask) -> float:
+            vals = d_band[mask]
+            ts = times[mask]
+            valid = np.isfinite(vals)
+            if np.count_nonzero(valid) < 2:
+                return 0.0
+            order = np.argsort(ts[valid], kind="stable")
+            v = vals[valid][order]
+            products = v[1:] * np.conj(v[:-1])
+            mags = np.abs(v[1:]) * np.abs(v[:-1])
+            good = mags > 0
+            if not np.any(good):
+                return 0.0
+            return float(np.abs(np.mean(products[good] / mags[good])))
+
+        pair_score_cache: dict[tuple[int, int], float] = {}
+
+        def _pair_score(ant_a: int, ant_b: int) -> float:
+            key = tuple(sorted((int(ant_a), int(ant_b))))
+            if key in pair_score_cache:
+                return pair_score_cache[key]
+            mask, _ = _pair_mask(ant_a, ant_b)
+            if mask is None:
+                score = 0.0
+            else:
+                score = _pair_usable(mask) * _phase_coherence(mask)
+            pair_score_cache[key] = score
+            return score
+
+        active = self._active_antenna_indices
+        names_by_idx = dict(zip(active, self._antenna_names))
+
+        # Choose the reference antenna whose baselines to all other antennas are
+        # most usable and phase-coherent (rather than just brightest).
+        candidate_scores = []
+        for ref in active:
+            others = [idx for idx in active if idx != ref]
+            if not others:
+                candidate_scores.append((0.0, ref))
+                continue
+            scores = [_pair_score(ref, idx) for idx in others]
+            candidate_scores.append((float(np.mean(scores)), ref))
+        candidate_scores.sort(key=lambda item: (-item[0], item[1]))
+
+        if candidate_scores:
+            ref_idx = candidate_scores[0][1]
+            ref_candidates = [idx for _, idx in candidate_scores if idx != ref_idx]
+            if ref_candidates:
+                partner_for_ref = max(ref_candidates, key=lambda idx: (_pair_score(ref_idx, idx), -idx))
+            else:
+                partner_for_ref = ref_idx
+        else:
+            ref_idx = active[0]
+            partner_for_ref = ref_idx
+        logger.info(f"Using reference antenna: {names_by_idx.get(ref_idx, ref_idx)}")
 
         antenna_plots = []
         for i, (ant_idx, name) in enumerate(zip(self._active_antenna_indices, self._antenna_names)):

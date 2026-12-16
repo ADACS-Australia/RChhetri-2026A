@@ -55,11 +55,13 @@ def test_amp_phase_vs_time_uses_reference_antenna(
     mock_tb = mock_open_table.return_value.__enter__.return_value
     mock_subtb = mock_tb.query.return_value
 
-    data = np.array([[[2.0 + 0j, 1.0 + 0j, 2.0 + 0j], [2.0 + 0j, 1.0 + 0j, 2.0 + 0j]]])  # (1, 2, 3)
-    flags = np.array([[[False, True, False], [False, False, False]]])
-    times = np.array([0.0, 60.0, 60.0])
-    ant1 = np.array([0, 0, 1])
-    ant2 = np.array([1, 2, 2])
+    data = np.array([[[2.0 + 0j, 2.0 + 0j, 1.0 + 0j, 1.0 + 0j, 2.0 + 0j, 2.0 + 0j]] * 2])  # (1, 2, 6)
+    flags = np.zeros((1, 2, 6), dtype=bool)
+    flags[0, 0, 2] = True
+    flags[0, 0, 3] = True
+    times = np.array([0.0, 60.0, 0.0, 60.0, 0.0, 60.0])
+    ant1 = np.array([0, 0, 0, 0, 1, 1])
+    ant2 = np.array([1, 1, 2, 2, 2, 2])
     mock_subtb.getcol.side_effect = [data, flags, times, ant1, ant2]
 
     diag = MSDiagnostics(ms=mock_ms, output_dir=mock_ms.parent)
@@ -69,7 +71,7 @@ def test_amp_phase_vs_time_uses_reference_antenna(
     diag.amp_phase_vs_time()
 
     plots = mock_amp_phase_page.call_args_list[0][0][0]
-    # Antenna B (index 1) has the best combination of usable fraction and SNR proxy
+    # Antenna B (index 1) has the best combination of usable fraction and phase coherence
     assert {p["name"]: p["baseline"] for p in plots} == {"A": "A–B", "B": "B–A", "C": "C–B"}
 
 
