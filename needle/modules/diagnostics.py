@@ -159,7 +159,7 @@ class MSDiagnostics(BaseModel):
         """Plot amplitude and phase vs. time, eight antennas per page in a PDF.
 
         :param corr: Correlation index (0 = RR or XX)
-        :param avg_channels: Average amplitude across channels (phase uses the centre channel)
+        :param avg_channels: Average amplitude across channels (phase uses a narrow coherent band around centre)
         """
         logger.debug("Diagnostics: amp_phase_vs_time")
         with open_table(self.ms) as tb:
@@ -176,7 +176,9 @@ class MSDiagnostics(BaseModel):
         f = flags[corr]  # (nchan, nrow)
         d = np.where(f, np.nan + 0j, d)
 
-        d_center = d[d.shape[0] // 2]  # centre channel, used for phase
+        nchan = d.shape[0]
+        center = nchan // 2
+        d_center = d[center]
         if avg_channels:
             # Scalar (non-coherent) mean of amplitudes avoids channel phase cancellation
             abs_d = np.abs(d)
@@ -184,7 +186,19 @@ class MSDiagnostics(BaseModel):
             amp = np.where(counts > 0, np.nansum(abs_d, axis=0) / np.maximum(counts, 1), np.nan)
         else:
             amp = np.abs(d_center)
-        phase = np.angle(d_center, deg=True)
+
+        # Coherently average a narrow band around the centre channel to improve phase SNR
+        # without averaging over enough bandwidth to cause phase-slope cancellation
+        band_n = max(1, int(round(nchan * PHASE_BAND_FRACTION)))
+        band_lo = max(0, min(center - band_n // 2, nchan - band_n))
+        band = d[band_lo : band_lo + band_n]
+        band_counts = np.sum(~np.isnan(band), axis=0)
+        d_band = np.where(
+            band_counts > 0,
+            np.nansum(band, axis=0) / np.maximum(band_counts, 1),
+            np.nan + 0j,
+        )
+        phase = np.angle(d_band, deg=True)
 
         t0 = np.nanmin(times)
         t_minutes = (times - t0) / 60.0
@@ -763,6 +777,7 @@ class CalDiagnosticsContext(NeedleContext):
 
 
 ANTENNAS_PER_PDF_PAGE = 8
+PHASE_BAND_FRACTION = 0.1
 
 
 def _amp_phase_page(
