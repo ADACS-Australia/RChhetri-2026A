@@ -18,11 +18,11 @@ This redirects the logging to the dedicated beam log handler, which writes the o
 
 ## CASA logs
 
-STDOUT from CASA operations is generally funnelled into its own logger, which writes output to its own log file. The log files exist in CASA's dedicated directory, which will have been set in your `needle.yaml` [config file](/docs/configuration.md#minimal-configuration) (data.casa_dir).
+STDOUT from CASA operations is generally funnelled into its own logger, which writes output to its own log file. The log files exist in CASA's dedicated directory, which will have been set in your `needle.yaml` [config file](./configuration.md#minimal-configuration) (data.casa_dir).
 
 ## Dask logs
 
-Some of the task logs do not make it to the `beamXX.log` file, as they're associated with the setup of the Dask worker - which are essentially Slurm (`.out` and `.err`) logs. The location of these logs will have been set in your `needle_cluster.yaml` [config file](/docs/configuration.md#slurm-cluster) (slurm.log_directory)
+Some of the task logs do not make it to the `beamXX.log` file, as they're associated with the setup of the Dask worker - which are essentially Slurm (`.out` and `.err`) logs. The location of these logs will have been set in your `needle_cluster.yaml` [config file](./configuration.md#slurm-cluster) (slurm.log_directory)
 
 ## Common Errors
 
